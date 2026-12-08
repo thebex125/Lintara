@@ -1,0 +1,1029 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TrafficMind — Peta Lalu Lintas & Pantauan CCTV Nusantara</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Leaflet CSS & JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  
+  <!-- HLS.js for Real-Time .m3u8 Live Streaming -->
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Google Fonts: Plus Jakarta Sans & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Plus Jakarta Sans', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            brand: {
+              50: '#f5f3ff',
+              500: '#6366f1',
+              600: '#4f46e5',
+              700: '#4338ca',
+            },
+            surface: {
+              950: '#070a10',
+              900: '#0d1117',
+              850: '#111722',
+              800: '#161e2e',
+              750: '#1b2438',
+              700: '#222f46',
+              600: '#2d3d5b',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0d1117;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #222f46;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #4f46e5;
+    }
+
+    /* Leaflet Base Customizations */
+    .leaflet-container {
+      background-color: #0b0f19 !important;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+    }
+    .leaflet-control-zoom {
+      border: none !important;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5) !important;
+    }
+    .leaflet-control-zoom a {
+      background-color: #111722 !important;
+      color: #94a3b8 !important;
+      border: 1px solid #222f46 !important;
+      border-radius: 8px !important;
+      margin-bottom: 4px !important;
+    }
+    .leaflet-control-zoom a:hover {
+      background-color: #1f2a3f !important;
+      color: #ffffff !important;
+    }
+    .leaflet-popup-content-wrapper {
+      background: #111722 !important;
+      color: #f1f5f9 !important;
+      border: 1px solid #2d3d5b !important;
+      border-radius: 14px !important;
+      box-shadow: 0 20px 30px -10px rgba(0, 0, 0, 0.8) !important;
+      padding: 0 !important;
+    }
+    .leaflet-popup-content {
+      margin: 12px 14px !important;
+      line-height: 1.4 !important;
+    }
+    .leaflet-popup-tip {
+      background: #111722 !important;
+    }
+    .leaflet-div-icon {
+      background: transparent !important;
+      border: none !important;
+    }
+
+    /* Clean Keyless Dark Tiles Filter */
+    .dark-tiles {
+      filter: brightness(0.6) invert(1) contrast(2.5) hue-rotate(200deg) saturate(0.3) brightness(0.75);
+    }
+
+    /* Pulse animation */
+    @keyframes pulse-ring {
+      0% { transform: scale(0.95); opacity: 0.8; }
+      50% { transform: scale(1.4); opacity: 0.2; }
+      100% { transform: scale(0.95); opacity: 0.8; }
+    }
+    .pulse-ring {
+      animation: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+    @keyframes gps-radar {
+      0% { transform: scale(0.6); opacity: 0.9; }
+      100% { transform: scale(2.5); opacity: 0; }
+    }
+    .gps-radar {
+      animation: gps-radar 2.4s cubic-bezier(0.1, 0.5, 0.4, 1) infinite;
+    }
+    .nav-car-icon {
+      transition: transform 0.2s ease-out;
+      filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.8));
+    }
+  </style>
+</head>
+<body class="bg-surface-950 text-slate-100 font-sans antialiased h-screen w-screen overflow-hidden select-none relative">
+
+  <!-- ========================================================================= -->
+  <!-- 1. FULL-SCREEN MAP (HERO OF THE INTERFACE) -->
+  <!-- ========================================================================= -->
+  <div id="map" class="fixed inset-0 w-full h-full z-0"></div>
+
+  <!-- ========================================================================= -->
+  <!-- 2. GOOGLE MAPS FLOATING SEARCH & NAVIGATION (CORNER PINNED) -->
+  <!-- ========================================================================= -->
+  <div id="searchBoxContainer" class="fixed top-3 left-3 z-30 w-96 max-w-[calc(100vw-24px)] pointer-events-auto flex flex-col">
+    
+    <!-- 1. Google Maps Search Bar -->
+    <div id="googleSearchBar" class="w-full flex items-center bg-surface-900 border border-surface-700/80 rounded-xl px-2 py-1 shadow-xl transition-all duration-200 hover:border-surface-600 focus-within:border-blue-500">
+      <!-- Hamburger Menu Toggle -->
+      <button id="btnToggleSidebar" title="Menu" class="p-2 rounded-lg hover:bg-surface-800 text-slate-300 hover:text-white transition shrink-0 active:scale-95">
+        <i data-lucide="menu" class="w-5 h-5 text-slate-300"></i>
+      </button>
+
+      <!-- Input Field -->
+      <div class="flex items-center flex-1 px-2 min-w-0">
+        <input id="mainSearchInput" type="text" placeholder="Telusuri Google Maps..." autocomplete="off" oninput="window.handleSearchInput && window.handleSearchInput(this.value)" onfocus="window.handleSearchFocus && window.handleSearchFocus(this.value)" class="w-full bg-transparent text-sm font-medium text-slate-100 focus:outline-none placeholder:text-slate-400" />
+        <button id="btnClearSearch" title="Hapus pencarian" class="hidden p-1 rounded-full hover:bg-surface-800 text-slate-400 hover:text-white transition shrink-0">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Search Icon Action -->
+      <button onclick="window.handleSearchInput && window.handleSearchInput(document.getElementById('mainSearchInput').value)" title="Cari" class="p-2 text-slate-400 hover:text-slate-200 transition shrink-0">
+        <i data-lucide="search" class="w-4 h-4"></i>
+      </button>
+
+      <div class="h-5 w-[1px] bg-surface-700 mx-1 shrink-0"></div>
+
+      <!-- Directions / Rute Button -->
+      <button id="btnOpenDirections" title="Petunjuk Arah" class="p-2 rounded-lg hover:bg-blue-600/20 text-blue-500 hover:text-blue-400 transition shrink-0 active:scale-95">
+        <i data-lucide="corner-up-right" class="w-5 h-5"></i>
+      </button>
+    </div>
+
+    <!-- 2. Google Maps Autocomplete Dropdown -->
+    <div id="searchResultsDropdown" class="w-full bg-surface-900 border border-surface-700/80 rounded-xl shadow-2xl overflow-hidden hidden z-[60] max-h-[360px] overflow-y-auto mt-1">
+      <div id="searchResultsList" class="divide-y divide-surface-800/80">
+        <!-- Populated by JS -->
+      </div>
+    </div>
+
+    <!-- 3. Google Maps Directions Bar (Dual Input Mode) -->
+    <div id="googleDirectionsBar" class="hidden w-full bg-surface-900 border border-surface-700/80 rounded-xl p-2.5 shadow-2xl transition-all">
+      <div class="flex items-center justify-between pb-2 mb-2 border-b border-surface-700/50">
+        <div class="flex items-center space-x-2 text-xs font-bold text-slate-200">
+          <i data-lucide="navigation-2" class="w-3.5 h-3.5 text-blue-400"></i>
+          <span>Petunjuk Arah</span>
+        </div>
+        <button id="btnCloseDirections" title="Tutup Rute & Kembali ke Pencarian" class="p-1 rounded-lg hover:bg-surface-700 text-slate-400 hover:text-white transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="flex items-center space-x-2">
+        <div class="flex flex-col items-center justify-center space-y-1.5 px-1">
+          <div class="w-2.5 h-2.5 rounded-full border-2 border-blue-400 bg-blue-500"></div>
+          <div class="w-0.5 h-4 bg-surface-600 border-dashed"></div>
+          <div class="w-2.5 h-2.5 rounded-full border-2 border-rose-400 bg-rose-500"></div>
+        </div>
+        <div class="flex-1 space-y-1.5 min-w-0">
+          <!-- Origin -->
+          <div class="flex items-center bg-surface-800/90 rounded-xl px-2.5 py-1 border border-surface-700/60 focus-within:border-blue-500">
+            <input id="inputOrigin" type="text" value="Lokasi Anda saat ini (GPS)" placeholder="Pilih titik awal..." class="w-full bg-transparent text-xs font-bold text-slate-100 focus:outline-none truncate placeholder:text-slate-500" />
+            <button id="btnGpsOrigin" title="Gunakan Lokasi GPS Saya" class="p-1 text-blue-400 hover:text-blue-300 shrink-0">
+              <i data-lucide="locate-fixed" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+          <!-- Destination -->
+          <div class="flex items-center bg-surface-800/90 rounded-xl px-2.5 py-1 border border-surface-700/60 focus-within:border-rose-500">
+            <input id="inputDestination" type="text" placeholder="Pilih tujuan..." class="w-full bg-transparent text-xs font-bold text-slate-100 focus:outline-none truncate placeholder:text-slate-500" />
+          </div>
+        </div>
+        <!-- Swap -->
+        <button id="btnSwapLocations" title="Tukar Titik Awal & Tujuan" class="w-8 h-8 rounded-xl bg-surface-750 hover:bg-surface-700 text-slate-300 hover:text-white flex items-center justify-center transition shrink-0 active:scale-95">
+          <i data-lucide="arrow-up-down" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- 3. COLLAPSIBLE MINIMALIST SIDEBAR DRAWER -->
+  <!-- ========================================================================= -->
+  <!-- Backdrop -->
+  <div id="sidebarBackdrop" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 hidden transition-opacity"></div>
+  
+  <!-- Sidebar Container -->
+  <aside id="sidebar" class="fixed top-0 bottom-0 left-0 w-80 bg-surface-850/95 border-r border-surface-700/80 z-50 transform -translate-x-full transition-transform duration-300 ease-in-out flex flex-col justify-between p-4 shadow-2xl backdrop-blur-xl">
+    <div>
+      <!-- Header -->
+      <div class="flex items-center justify-between pb-3 border-b border-surface-700/60">
+        <div class="flex items-center space-x-2.5">
+          <div class="w-8 h-8 rounded-xl bg-blue-600 flex items-center justify-center text-white">
+            <i data-lucide="navigation-2" class="w-4 h-4 fill-white"></i>
+          </div>
+          <div>
+            <span class="font-bold text-sm text-white">TrafficMind</span>
+            <p class="text-[10px] text-slate-400">Peta & Pantauan CCTV</p>
+          </div>
+        </div>
+        <button id="btnCloseSidebar" class="p-1.5 rounded-lg hover:bg-surface-700 text-slate-400 hover:text-white transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Navigation & Filters -->
+      <div class="mt-4 space-y-3">
+        <!-- Region Filter -->
+        <div>
+          <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Filter Wilayah CCTV</label>
+          <select id="regionFilter" onchange="filterRegion(this.value)" class="w-full bg-surface-800 text-xs text-indigo-300 font-semibold border border-surface-700 rounded-xl px-3 py-2 focus:outline-none focus:border-indigo-500 cursor-pointer">
+            <option value="ALL">🌐 Seluruh CCTV Online Nusantara</option>
+            <option value="Kota Bekasi">📍 Kota Bekasi (Live Stream)</option>
+            <option value="Jakarta Pusat">🏙️ Jakarta Pusat (Polda Metro)</option>
+            <option value="Jakarta Selatan">🏙️ Jakarta Selatan</option>
+            <option value="Jakarta Timur">🏙️ Jakarta Timur</option>
+            <option value="Jakarta Barat">🏙️ Jakarta Barat</option>
+            <option value="Jakarta Utara">🏙️ Jakarta Utara</option>
+            <option value="D.I. Yogyakarta & Jateng">⛩️ D.I. Yogyakarta & Jateng</option>
+            <option value="Jawa Barat">🏛️ Jawa Barat (Bandung, Depok, Tasik)</option>
+            <option value="Banten & Tangerang">🏢 Banten & Tangerang</option>
+            <option value="Jalan Tol Nasional">🛣️ Jalan Tol (Aktif)</option>
+          </select>
+        </div>
+
+        <!-- Search Input -->
+        <div>
+          <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Cari Kamera / Lokasi</label>
+          <div class="relative">
+            <input type="text" id="cctvSearch" placeholder="Ketik nama jalan atau kamera..." oninput="searchCctv(this.value)" class="w-full bg-surface-800 text-xs text-slate-200 border border-surface-700 rounded-xl pl-8 pr-3 py-2 focus:outline-none focus:border-indigo-500 placeholder-slate-500 font-medium" />
+            <i data-lucide="search" class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5"></i>
+          </div>
+        </div>
+
+        <!-- Dropdown Selector Kamera (Bila ingin memilih lewat daftar) -->
+        <div>
+          <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Pilih dari Daftar Kamera</label>
+          <select id="cctvSelector" onchange="changeCCTV(this.value); openCctvStudio();" class="w-full bg-surface-800 text-xs text-slate-200 border border-surface-700 rounded-xl px-3 py-2 focus:outline-none focus:border-indigo-500 font-medium">
+            <option value="0">Memuat kamera...</option>
+          </select>
+        </div>
+
+        <!-- Simulation Macet Button -->
+        <div class="pt-2">
+          <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Uji Coba Skenario Lalu Lintas</label>
+          <button id="btnTriggerJam" class="w-full py-2.5 px-3 text-xs font-bold rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition flex items-center justify-center gap-2 active:scale-95">
+            <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-400"></i>
+            <span id="btnTriggerJamText">Simulasi Macet Tol Becakayu</span>
+          </button>
+        <!-- Info & Panduan Button -->
+        <div class="pt-2">
+          <button id="btnOpenDocs" class="w-full py-2 px-3 text-xs font-semibold rounded-xl bg-surface-800 hover:bg-surface-750 text-slate-300 border border-surface-700/80 transition flex items-center justify-center gap-2">
+            <i data-lucide="info" class="w-4 h-4 text-blue-400"></i>
+            <span>Informasi Sistem & Panduan</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom info in sidebar -->
+    <div class="pt-3 border-t border-surface-700/60 text-[10px] text-slate-400 space-y-1">
+      <div class="flex items-center justify-between">
+        <span>Sistem Analisis:</span>
+        <span class="text-blue-400 font-bold">Visi Komputer & Sensor ATCS</span>
+      </div>
+      <div class="flex items-center justify-between">
+        <span>Status Titik Pantau:</span>
+        <span id="cctvCountBadge" class="text-emerald-400 font-bold">1.534 Kamera Aktif</span>
+      </div>
+      <div class="flex items-center justify-between text-slate-500 pt-1">
+        <span>TrafficMind · Peta Navigasi</span>
+        <span id="navLiveClock" class="font-mono text-slate-400">--:-- WIB</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ========================================================================= -->
+  <!-- 4. FLOATING BOTTOM-RIGHT CONTROLS (MAP LAYERS & MY LOCATION) -->
+  <!-- ========================================================================= -->
+
+  <!-- 4.1 GOOGLE MAPS STYLE LAYER SELECTOR PANEL (PILIHAN TAMPILAN PETA) -->
+  <div id="mapLayersPanel" class="hidden fixed bottom-24 right-6 z-30 w-80 bg-surface-900 border border-surface-700/90 rounded-2xl p-4 shadow-2xl pointer-events-auto transition-all duration-200">
+    <!-- Header -->
+    <div class="flex items-center justify-between pb-3 mb-3 border-b border-surface-800">
+      <div class="flex items-center space-x-2">
+        <div class="w-7 h-7 rounded-xl bg-surface-800 text-blue-400 flex items-center justify-center">
+          <i data-lucide="layers" class="w-4 h-4"></i>
+        </div>
+        <span class="font-bold text-xs text-white">Pilihan Tampilan Peta</span>
+      </div>
+      <button onclick="toggleMapLayersPanel(false)" class="p-1 rounded-lg hover:bg-surface-800 text-slate-400 hover:text-white transition">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+
+    <!-- Tipe Peta (Grid 2x2) -->
+    <div class="text-[11px] font-bold text-slate-400 mb-2 uppercase tracking-wider">Jenis Peta</div>
+    <div class="grid grid-cols-2 gap-2 mb-4">
+      <!-- 1. Google Maps Standar -->
+      <button onclick="selectMapLayer('google')" id="layerCard_google" class="layer-card p-2.5 rounded-xl border transition text-left flex flex-col justify-between group relative overflow-hidden bg-surface-800 border-blue-500 ring-2 ring-blue-500/20">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-xl">🗺️</span>
+          <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Ringan</span>
+        </div>
+        <div class="text-xs font-bold text-white leading-tight">Google Maps</div>
+        <div class="text-[9px] text-slate-400 mt-0.5">Vektor jalan standar</div>
+      </button>
+
+      <!-- 2. Satelit Hybrid -->
+      <button onclick="selectMapLayer('satellite')" id="layerCard_satellite" class="layer-card p-2.5 rounded-xl border transition text-left flex flex-col justify-between group relative overflow-hidden bg-surface-850 border-surface-700/80 hover:border-surface-600">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-xl">🛰️</span>
+          <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-blue-500/20 text-blue-400 border border-blue-500/30">Foto Udara</span>
+        </div>
+        <div class="text-xs font-bold text-slate-200 group-hover:text-white leading-tight">Satelit Hybrid</div>
+        <div class="text-[9px] text-slate-400 mt-0.5">Citra udara + jalan</div>
+      </button>
+
+      <!-- 3. Terrain -->
+      <button onclick="selectMapLayer('terrain')" id="layerCard_terrain" class="layer-card p-2.5 rounded-xl border transition text-left flex flex-col justify-between group relative overflow-hidden bg-surface-850 border-surface-700/80 hover:border-surface-600">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-xl">🏔️</span>
+          <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-400 border border-amber-500/30">Kontur</span>
+        </div>
+        <div class="text-xs font-bold text-slate-200 group-hover:text-white leading-tight">Medan (Terrain)</div>
+        <div class="text-[9px] text-slate-400 mt-0.5">Elevasi perbukitan</div>
+      </button>
+
+      <!-- 4. Mode Gelap -->
+      <button onclick="selectMapLayer('dark')" id="layerCard_dark" class="layer-card p-2.5 rounded-xl border transition text-left flex flex-col justify-between group relative overflow-hidden bg-surface-850 border-surface-700/80 hover:border-surface-600">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-xl">🌙</span>
+          <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-purple-500/20 text-purple-400 border border-purple-500/30">Gelap</span>
+        </div>
+        <div class="text-xs font-bold text-slate-200 group-hover:text-white leading-tight">Mode Malam</div>
+        <div class="text-[9px] text-slate-400 mt-0.5">Nyaman di mata</div>
+      </button>
+    </div>
+
+    <!-- Detail & Lapisan Tambahan -->
+    <div class="text-[11px] font-bold text-slate-400 mb-2 uppercase tracking-wider">Detail Peta</div>
+    <div class="space-y-1.5">
+      <!-- Toggle CCTV -->
+      <label class="flex items-center justify-between p-2 rounded-xl bg-surface-850 hover:bg-surface-800 border border-surface-700/50 cursor-pointer transition">
+        <div class="flex items-center space-x-2.5">
+          <span class="text-base">📹</span>
+          <div>
+            <div class="text-xs font-bold text-slate-200">Kamera CCTV Live</div>
+            <div class="text-[9px] text-slate-400">1.400+ titik pantau aktif</div>
+          </div>
+        </div>
+        <input type="checkbox" id="toggleLayerCctv" checked onchange="toggleCctvMarkersVisibility(this.checked)" class="w-4 h-4 rounded text-blue-600 bg-surface-700 border-surface-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
+      </label>
+
+      <!-- Toggle GPS Origin -->
+      <label class="flex items-center justify-between p-2 rounded-xl bg-surface-850 hover:bg-surface-800 border border-surface-700/50 cursor-pointer transition">
+        <div class="flex items-center space-x-2.5">
+          <span class="text-base">📍</span>
+          <div>
+            <div class="text-xs font-bold text-slate-200">Titik Lokasi Saya (GPS)</div>
+            <div class="text-[9px] text-slate-400">Pin biru posisi perangkat</div>
+          </div>
+        </div>
+        <input type="checkbox" id="toggleLayerGps" checked onchange="toggleGpsMarkerVisibility(this.checked)" class="w-4 h-4 rounded text-blue-600 bg-surface-700 border-surface-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
+      </label>
+    </div>
+  </div>
+
+  <div class="fixed bottom-6 right-6 z-20 flex flex-col space-y-2 pointer-events-auto">
+    <!-- Map Tile Switcher (Google Maps / Satelit / Gelap) -->
+    <button id="btnToggleSatellite" title="Ganti Tampilan Peta" class="w-10 h-10 rounded-xl bg-surface-900 border border-surface-700/80 text-slate-300 hover:text-white flex items-center justify-center shadow-lg transition hover:bg-surface-800 active:scale-95">
+      <i data-lucide="layers" class="w-4 h-4 text-slate-300"></i>
+    </button>
+    <!-- My Location (Center GPS) -->
+    <button id="btnMyLocation" title="Pusatkan ke Lokasi Saya" class="w-10 h-10 rounded-xl bg-surface-900 border border-surface-700/80 hover:border-blue-500/70 text-blue-400 flex items-center justify-center shadow-lg transition hover:bg-surface-800 active:scale-95 relative group">
+      <i data-lucide="crosshair" class="w-5 h-5 group-hover:scale-110 transition"></i>
+      <span id="gpsActiveDot" class="w-2 h-2 rounded-full bg-blue-500 absolute top-1 right-1 hidden animate-ping"></span>
+    </button>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- 5B. GOOGLE MAPS PLACE DETAIL CARD (MUNCUL SAAT HASIL PENCARIAN DIKLIK) -->
+  <!-- ========================================================================= -->
+  <div id="placeDetailCard" class="fixed top-16 left-3 z-30 hidden w-96 max-w-[calc(100vw-24px)] bg-surface-900 border border-surface-700/80 rounded-xl p-3.5 shadow-xl">
+    <div class="flex items-start justify-between pb-2.5 border-b border-surface-700/60">
+      <div class="flex items-start space-x-2.5 min-w-0">
+        <div id="placeDetailIcon" class="w-8 h-8 rounded-lg bg-surface-800 text-blue-400 flex items-center justify-center shrink-0 border border-surface-700/70">
+          <i data-lucide="map-pin" class="w-4 h-4 text-blue-400"></i>
+        </div>
+        <div class="min-w-0">
+          <h3 id="placeDetailTitle" class="text-sm font-semibold text-white leading-tight truncate">Universitas Indonesia</h3>
+          <p id="placeDetailCategory" class="text-xs text-slate-400 truncate mt-0.5">Kampus · Depok, Jawa Barat</p>
+        </div>
+      </div>
+      <button id="btnClosePlaceCard" class="p-1 rounded-lg hover:bg-surface-800 text-slate-400 hover:text-white transition">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+
+    <!-- Distance & ETA summary -->
+    <div class="flex items-center justify-between mt-2.5 p-2 rounded-lg bg-surface-850 border border-surface-700/50">
+      <div class="flex items-center space-x-2">
+        <i data-lucide="car" class="w-4 h-4 text-slate-400"></i>
+        <div>
+          <span class="text-[10px] text-slate-400 block leading-tight">Jarak</span>
+          <span id="placeDetailDistance" class="text-xs font-semibold text-white">12.4 km</span>
+        </div>
+      </div>
+      <div class="text-right">
+        <span class="text-[10px] text-slate-400 block leading-tight">Waktu Tempuh</span>
+        <span id="placeDetailEta" class="text-xs font-semibold text-emerald-400">~25 mnt</span>
+      </div>
+    </div>
+
+    <!-- Action Buttons (Google Maps Style) -->
+    <div class="flex items-center space-x-2 mt-3">
+      <button id="btnPlaceGetDirections" class="flex-1 py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95">
+        <i data-lucide="corner-up-right" class="w-4 h-4"></i>
+        <span>Rute / Petunjuk Arah</span>
+      </button>
+      <button id="btnPlaceViewCctv" title="Lihat CCTV terdekat dari tempat ini" class="p-2.5 rounded-xl bg-surface-800 hover:bg-surface-750 text-slate-300 hover:text-white border border-surface-700/70 transition active:scale-95">
+        <i data-lucide="video" class="w-4 h-4 text-blue-400"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- 6. POPUP / INSTANT CCTV LIVE & AI DETECTION CARD (LANGSUNG KEDETEKSI SAAT DIKLIK) -->
+  <!-- ========================================================================= -->
+  <div id="cctvQuickCard" class="fixed z-40 hidden w-[380px] max-w-[94vw] bg-surface-850 border border-surface-700/90 rounded-2xl p-3.5 shadow-2xl" style="bottom: 80px; left: calc(50% - 190px);">
+    <div id="cctvQuickCardHeader" class="flex items-start justify-between pb-2 border-b border-surface-700/60 cursor-move select-none group" title="Tahan dan geser untuk memindahkan posisi kotak CCTV ke mana pun">
+      <div class="flex items-center space-x-2 min-w-0 pointer-events-none">
+        <div class="w-7 h-7 rounded-lg bg-surface-800 text-blue-400 flex items-center justify-center shrink-0 border border-surface-700 group-hover:bg-surface-750 transition">
+          <i data-lucide="grip-vertical" class="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-300 transition"></i>
+        </div>
+        <div class="min-w-0">
+          <span id="quickCamAgency" class="text-[10px] text-slate-400 block leading-tight truncate">DISHUB KOTA BEKASI</span>
+          <h4 id="quickCamName" class="text-xs font-bold text-white truncate">CCTV DPRD Kota Bekasi</h4>
+        </div>
+      </div>
+      <div class="flex items-center space-x-1.5 shrink-0 pointer-events-auto">
+        <button id="btnToggleAiBox" title="Klik untuk beralih antara Kotak Deteksi dan Siaran Asli" class="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-surface-800 hover:bg-surface-750 border border-surface-700 text-[10px] font-semibold text-slate-200 transition">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <span id="aiOverlayText">Kotak Deteksi</span>
+        </button>
+        <span class="flex items-center space-x-1 px-2 py-0.5 rounded-md bg-rose-500/10 border border-rose-500/30 text-[9px] font-bold text-rose-400">
+          <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+          <span>LIVE</span>
+        </span>
+        <button id="btnCloseQuickCard" class="p-1 rounded-lg hover:bg-surface-700 text-slate-400 hover:text-white transition">
+          <i data-lucide="x" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Live Video Player Langsung Memutar di Sini (Tanpa Harus Di Lebarin) -->
+    <div class="relative w-full aspect-video rounded-xl overflow-hidden bg-black mt-2.5 border border-surface-700/70 shadow-inner group">
+      <img id="quickCctvStreamImg" src="" alt="Live CCTV Feed" class="w-full h-full object-contain hidden" />
+      <video id="quickCctvVideo" class="w-full h-full object-contain hidden" autoplay playsinline muted></video>
+      <iframe id="quickCctvIframe" class="w-full h-full border-0 hidden" allow="autoplay; fullscreen"></iframe>
+      
+      <!-- Placeholder Loading / Offline -->
+      <div id="quickCctvPlaceholder" class="w-full h-full flex flex-col items-center justify-center text-slate-400 space-y-1">
+        <div class="w-7 h-7 border-2 border-blue-500/30 border-t-blue-500 rounded-full animate-spin"></div>
+        <span class="text-[10px] font-mono">Memuat Siaran Live...</span>
+      </div>
+
+      <!-- Watermark Sensor Indicator -->
+      <div class="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between pointer-events-none text-[9px] font-mono bg-black/75 px-2 py-0.5 rounded text-slate-300 border border-white/10">
+        <span class="flex items-center gap-1 text-slate-300">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <span>Sensor ATCS Otomatis</span>
+        </span>
+        <span id="quickTimerBadge" class="text-slate-400">--:-- WIB</span>
+      </div>
+    </div>
+
+    <!-- HASIL DETEKSI KENDARAAN REAL-TIME -->
+    <div class="mt-2.5">
+      <div class="grid grid-cols-4 gap-1.5 text-center text-xs">
+        <div class="p-1.5 rounded-lg bg-surface-800/90 border border-surface-700/60">
+          <span class="text-[9px] text-slate-400 block font-semibold leading-none mb-0.5">Mobil</span>
+          <span id="quickCountMobil" class="text-xs font-bold text-white font-mono">--</span>
+        </div>
+        <div class="p-1.5 rounded-lg bg-surface-800/90 border border-surface-700/60">
+          <span class="text-[9px] text-slate-400 block font-semibold leading-none mb-0.5">Motor</span>
+          <span id="quickCountMotor" class="text-xs font-bold text-white font-mono">--</span>
+        </div>
+        <div class="p-1.5 rounded-lg bg-surface-800/90 border border-surface-700/60">
+          <span class="text-[9px] text-slate-400 block font-semibold leading-none mb-0.5">Bus</span>
+          <span id="quickCountBus" class="text-xs font-bold text-white font-mono">--</span>
+        </div>
+        <div class="p-1.5 rounded-lg bg-surface-800/90 border border-surface-700/60">
+          <span class="text-[9px] text-slate-400 block font-semibold leading-none mb-0.5">Truk</span>
+          <span id="quickCountTruk" class="text-xs font-bold text-white font-mono">--</span>
+        </div>
+      </div>
+
+      <!-- Kecepatan & Status Kepadatan Rata-rata -->
+      <div class="mt-2 grid grid-cols-2 gap-2 text-xs">
+        <div class="p-2 rounded-xl bg-surface-800/80 border border-surface-700/60 flex items-center justify-between">
+          <span class="text-[10px] text-slate-400 flex items-center gap-1"><i data-lucide="gauge" class="w-3 h-3 text-blue-400"></i> Speed:</span>
+          <span id="quickCamSpeed" class="text-xs font-bold text-white font-mono">48 km/j</span>
+        </div>
+        <div class="p-2 rounded-xl bg-surface-800/80 border border-surface-700/60 flex items-center justify-between">
+          <span class="text-[10px] text-slate-400 flex items-center gap-1"><i data-lucide="activity" class="w-3 h-3 text-emerald-400"></i> Status:</span>
+          <span id="quickDensityBadge" class="text-xs font-bold text-emerald-400 font-mono">Lancar</span>
+        </div>
+      </div>
+
+      <!-- DUAL-DIRECTION LANE STATUS (ARUS PER JALUR / KIRI VS KANAN) -->
+      <div id="quickDualLaneSection" class="mt-2 p-2 rounded-xl bg-surface-800/90 border border-surface-700/60">
+        <div class="flex items-center justify-between mb-1.5 px-0.5">
+          <span class="text-[10px] font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+            <i data-lucide="split" class="w-3 h-3 text-blue-400"></i>
+            <span>Arus Per Jalur</span>
+          </span>
+          <span id="quickLaneBottleneckBadge" class="hidden text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
+            Asimetris (Satu Arah Antrean)
+          </span>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <!-- Jalur Kiri -->
+          <div class="p-2 rounded-lg bg-surface-900 border border-surface-700/60">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-[10px] font-bold text-slate-300">Jalur Kiri</span>
+              <span id="laneLeftDot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            </div>
+            <div class="flex items-baseline justify-between">
+              <span id="laneLeftStatus" class="text-[11px] font-bold text-emerald-400">Lancar</span>
+              <span id="laneLeftSpeed" class="text-[10px] text-slate-400 font-mono">46 km/j</span>
+            </div>
+          </div>
+          <!-- Jalur Kanan -->
+          <div class="p-2 rounded-lg bg-surface-900 border border-surface-700/60">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-[10px] font-bold text-slate-300">Jalur Kanan</span>
+              <span id="laneRightDot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            </div>
+            <div class="flex items-baseline justify-between">
+              <span id="laneRightStatus" class="text-[11px] font-bold text-emerald-400">Lancar</span>
+              <span id="laneRightSpeed" class="text-[10px] text-slate-400 font-mono">48 km/j</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tombol Opsional Buka Studio Lengkap -->
+      <button id="btnOpenCctvStudio" class="w-full mt-2.5 py-1.5 px-3 rounded-xl bg-surface-800 hover:bg-surface-750 border border-surface-700/60 text-[10px] text-slate-300 hover:text-white font-medium flex items-center justify-center gap-1.5 transition">
+        <span>Buka Analisis Detail</span>
+        <i data-lucide="arrow-right" class="w-3 h-3 text-blue-400"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- 7. CCTV VISION & AI STUDIO DRAWER (MUNCUL HANYA SETELAH DIKLIK "LIHAT CCTV") -->
+  <!-- ========================================================================= -->
+  <div id="cctvStudioDrawer" class="fixed top-0 bottom-0 right-0 w-full sm:w-[420px] bg-surface-850/95 border-l border-surface-700/80 z-40 transform translate-x-full transition-transform duration-300 ease-in-out flex flex-col p-4 shadow-2xl backdrop-blur-xl overflow-y-auto">
+    
+    <!-- Drawer Header -->
+    <div class="flex items-center justify-between pb-3 border-b border-surface-700/60">
+      <div class="flex items-center space-x-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-xl bg-red-500/20 text-red-400 flex items-center justify-center shrink-0 border border-red-500/30">
+          <i data-lucide="video" class="w-4 h-4"></i>
+        </div>
+        <div class="min-w-0">
+          <span id="cctvAgency" class="text-[9px] font-mono text-indigo-300 block leading-tight truncate">PEMPROV DKI JAKARTA</span>
+          <h4 id="cctvCamName" class="text-xs font-bold text-white truncate">CAM-01 #GATOT_SUBROTO_7</h4>
+        </div>
+      </div>
+      <div class="flex items-center space-x-1.5 shrink-0">
+        <span class="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-red-500/20 border border-red-500/40 text-[9px] font-extrabold text-red-400">
+          <span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"></span>
+          <span>LIVE</span>
+        </span>
+        <button id="btnCloseCctvStudio" class="p-1 rounded-lg hover:bg-surface-700 text-slate-400 hover:text-white transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- VIDEO PLAYER CONTAINER -->
+    <div class="mt-3 relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-surface-700 group shrink-0">
+      <img id="cctvStreamImg" src="/api/v1/cctv/24/stream" alt="Live CCTV Stream" class="w-full h-full object-cover block" />
+      <video id="cctvVideo" class="hidden w-full h-full object-cover" autoplay loop muted playsinline crossorigin="anonymous"></video>
+      <iframe id="cctvIframe" class="hidden w-full h-full border-0" allow="autoplay" allowfullscreen></iframe>
+
+      <!-- Video Stream Overlay Watermark -->
+      <div class="absolute top-2 right-2 z-10 pointer-events-none">
+        <span id="cctvTimer" class="text-[9px] font-mono font-bold text-emerald-400 bg-black/80 px-2 py-0.5 rounded border border-emerald-500/30">--:--:-- WIB</span>
+      </div>
+
+      <!-- Video Controls Overlay -->
+      <div class="absolute bottom-2 left-2 right-2 z-10 flex items-center justify-between bg-black/75 px-2.5 py-1 rounded-lg border border-white/10 text-[10px]">
+        <div class="flex items-center space-x-1.5 text-slate-300 font-mono font-medium">
+          <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          <span>Pelacakan Kendaraan Real-Time</span>
+        </div>
+        <button id="btnFullscreenCctv" title="Perbesar Layar" class="hover:text-white text-slate-300 transition">
+          <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- HASIL DETEKSI KENDARAAN -->
+    <div class="mt-4">
+      <div class="flex items-center justify-between mb-2">
+        <div class="flex items-center space-x-1.5 text-xs font-bold text-white">
+          <i data-lucide="activity" class="w-3.5 h-3.5 text-blue-400"></i>
+          <span>Volume Kendaraan Real-Time</span>
+        </div>
+        <span class="text-[9px] font-mono text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">Real-Time</span>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <div class="bg-surface-800 border border-surface-700/60 rounded-xl p-2.5 flex items-center space-x-2.5">
+          <div class="w-7 h-7 rounded-lg bg-surface-750 text-blue-400 flex items-center justify-center shrink-0">
+            <i data-lucide="car" class="w-3.5 h-3.5"></i>
+          </div>
+          <div>
+            <span class="text-[9px] text-slate-400 block leading-none">Mobil</span>
+            <span id="countMobil" class="text-sm font-extrabold text-white font-mono">142</span>
+          </div>
+        </div>
+        <div class="bg-surface-800 border border-surface-700/60 rounded-xl p-2.5 flex items-center space-x-2.5">
+          <div class="w-7 h-7 rounded-lg bg-surface-750 text-amber-400 flex items-center justify-center shrink-0">
+            <i data-lucide="bike" class="w-3.5 h-3.5"></i>
+          </div>
+          <div>
+            <span class="text-[9px] text-slate-400 block leading-none">Motor</span>
+            <span id="countMotor" class="text-sm font-extrabold text-white font-mono">380</span>
+          </div>
+        </div>
+        <div class="bg-surface-800 border border-surface-700/60 rounded-xl p-2.5 flex items-center space-x-2.5">
+          <div class="w-7 h-7 rounded-lg bg-surface-750 text-purple-400 flex items-center justify-center shrink-0">
+            <i data-lucide="bus" class="w-3.5 h-3.5"></i>
+          </div>
+          <div>
+            <span class="text-[9px] text-slate-400 block leading-none">Bus</span>
+            <span id="countBus" class="text-sm font-extrabold text-white font-mono">12</span>
+          </div>
+        </div>
+        <div class="bg-surface-800 border border-surface-700/60 rounded-xl p-2.5 flex items-center space-x-2.5">
+          <div class="w-7 h-7 rounded-lg bg-surface-750 text-emerald-400 flex items-center justify-center shrink-0">
+            <i data-lucide="truck" class="w-3.5 h-3.5"></i>
+          </div>
+          <div>
+            <span class="text-[9px] text-slate-400 block leading-none">Truk</span>
+            <span id="countTruk" class="text-sm font-extrabold text-white font-mono">48</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Kecepatan Rata-Rata & Tingkat Kepadatan Real-Time -->
+      <div class="mt-2 grid grid-cols-2 gap-2 text-xs">
+        <div class="p-2 bg-surface-800 rounded-xl border border-surface-700/60 flex items-center justify-between">
+          <span class="text-slate-400 flex items-center gap-1"><i data-lucide="gauge" class="w-3.5 h-3.5 text-blue-400"></i> Speed:</span>
+          <span id="avgSpeed" class="font-extrabold text-white font-mono">48 km/jam</span>
+        </div>
+        <div class="p-2 bg-surface-800 rounded-xl border border-surface-700/60 flex items-center justify-between">
+          <span class="text-slate-400 flex items-center gap-1"><i data-lucide="activity" class="w-3.5 h-3.5 text-emerald-400"></i> Status:</span>
+          <span id="cctvDensityStatus" class="font-extrabold text-emerald-400 font-mono">Lancar</span>
+        </div>
+      </div>
+
+      <!-- DUAL-DIRECTION LANE STATUS DI STUDIO DRAWER -->
+      <div id="studioDualLaneSection" class="mt-2 p-2.5 rounded-xl bg-surface-800/90 border border-surface-700/60">
+        <div class="flex items-center justify-between mb-1.5 px-0.5">
+          <span class="text-[10px] font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+            <i data-lucide="split" class="w-3 h-3 text-blue-400"></i>
+            <span>Arus Per Jalur / Arah</span>
+          </span>
+          <span id="studioLaneBottleneckBadge" class="hidden text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
+            Asimetris
+          </span>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div class="p-2 rounded-lg bg-surface-900 border border-surface-700/60">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-[10px] font-bold text-slate-300">Jalur Kiri</span>
+              <span id="studioLaneLeftDot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            </div>
+            <div class="flex items-baseline justify-between">
+              <span id="studioLaneLeftStatus" class="text-[11px] font-bold text-emerald-400">Lancar</span>
+              <span id="studioLaneLeftSpeed" class="text-[10px] text-slate-400 font-mono">46 km/j</span>
+            </div>
+          </div>
+          <div class="p-2 rounded-lg bg-surface-900 border border-surface-700/60">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-[10px] font-bold text-slate-300">Jalur Kanan</span>
+              <span id="studioLaneRightDot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            </div>
+            <div class="flex items-baseline justify-between">
+              <span id="studioLaneRightStatus" class="text-[11px] font-bold text-emerald-400">Lancar</span>
+              <span id="studioLaneRightSpeed" class="text-[10px] text-slate-400 font-mono">48 km/j</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PREDIKSI KEMACETAN (15 MENIT KE DEPAN) -->
+    <div class="mt-4 p-3 bg-surface-800/80 border border-surface-700/70 rounded-2xl space-y-2">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center space-x-1.5 text-xs font-bold text-white">
+          <i data-lucide="trending-up" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span>Estimasi Tren 15 Menit</span>
+        </div>
+        <span id="predictionBadge" class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Aman</span>
+      </div>
+
+      <div class="flex items-center justify-between text-xs">
+        <span class="text-slate-400">Model Prediksi:</span>
+        <span class="text-slate-300 font-medium">Analisis Tren Historis</span>
+      </div>
+      <div class="flex items-center justify-between text-xs">
+        <span class="text-slate-400">Tingkat Risiko:</span>
+        <span id="predictionPercentage" class="text-emerald-400 font-bold font-mono">Rendah (≈ 15%)</span>
+      </div>
+
+      <!-- Trend Wave Chart -->
+      <div class="w-full h-10 relative bg-surface-900/60 rounded-lg p-1 border border-surface-700/40 mt-1">
+        <canvas id="predictionChart" class="w-full h-full"></canvas>
+      </div>
+
+      <!-- Time Steps -->
+      <div class="flex justify-between text-[9px] text-slate-400 font-mono">
+        <span id="timeStep1">+5m</span>
+        <span id="timeStep2">+10m</span>
+        <span id="timeStep3">+15m</span>
+      </div>
+
+      <div class="pt-2 border-t border-surface-700/50">
+        <div class="flex items-center space-x-1.5 text-xs text-white">
+          <i data-lucide="shield-check" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+          <span id="recommendationTitle" class="font-bold text-[11px] text-slate-200">Rute masih aman digunakan.</span>
+        </div>
+        <p id="recommendationDesc" class="text-[10px] text-slate-400 mt-0.5 leading-snug">Pantau kondisi CCTV di sepanjang rute untuk memastikan kelancaran.</p>
+      </div>
+    </div>
+
+    <!-- Status Stream URL -->
+    <div class="mt-3 text-[9px] font-mono text-slate-500 truncate flex items-center justify-between">
+      <span>Stream ID:</span>
+      <span id="apiStreamUrlDisplay" class="text-slate-400 truncate max-w-[240px]">/api/v1/cctv/24/stream</span>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- 8. ROUTE ALTERNATIVES DRAWER / PANEL (MUNCUL KETIKA CARI RUTE) -->
+  <!-- ========================================================================= -->
+  <div id="routePanel" class="fixed top-20 left-4 z-20 hidden w-88 max-w-[92vw] bg-surface-850/95 border border-surface-700/80 rounded-2xl p-3.5 shadow-2xl backdrop-blur-xl">
+    <div class="flex items-center justify-between mb-2.5 pb-2 border-b border-surface-700/50">
+      <div class="flex items-center space-x-2 text-slate-100 font-bold text-xs">
+        <i data-lucide="route" class="w-4 h-4 text-indigo-400"></i>
+        <span>Pilihan Rute Alternatif</span>
+      </div>
+      <div class="flex items-center space-x-1.5">
+        <span class="text-[9px] bg-slate-800 text-slate-400 px-2 py-0.5 rounded-full border border-surface-700">3 Opsi</span>
+        <button id="btnCloseRoutePanel" class="p-1 rounded-lg hover:bg-surface-700 text-slate-400 hover:text-white transition">
+          <i data-lucide="x" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Route 1 (Primary / Recommended) -->
+    <div id="routeCard0" onclick="selectRoute(0)" class="route-card cursor-pointer p-2.5 rounded-xl border border-indigo-500/60 bg-indigo-950/40 hover:bg-indigo-900/40 transition mb-2">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center space-x-2">
+          <div class="radio-indicator w-3.5 h-3.5 rounded-full border-2 border-indigo-400 flex items-center justify-center">
+            <div class="w-1.5 h-1.5 rounded-full bg-indigo-400"></div>
+          </div>
+          <span class="font-bold text-xs text-white">Rute Utama (Tol Becakayu)</span>
+        </div>
+        <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">CCTV Penuh</span>
+      </div>
+      <div class="mt-1.5 flex items-center justify-between text-xs pl-5.5">
+        <span id="route0TimeDist" class="font-bold text-slate-200">28 min • 12.5 km</span>
+        <span class="flex items-center space-x-1 text-emerald-400 text-[11px] font-semibold">
+          <span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
+          <span id="route0StatusText">Lancar</span>
+        </span>
+      </div>
+    </div>
+
+    <!-- Route 2 (Alternative 1) -->
+    <div id="routeCard1" onclick="selectRoute(1)" class="route-card cursor-pointer p-2.5 rounded-xl border border-surface-700/70 bg-surface-800/60 hover:bg-surface-750 transition mb-2">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center space-x-2">
+          <div class="radio-indicator w-3.5 h-3.5 rounded-full border border-slate-500 flex items-center justify-center">
+            <div class="w-1.5 h-1.5 rounded-full bg-transparent"></div>
+          </div>
+          <span class="font-bold text-xs text-slate-300">Rute Alternatif 1 (Kalimalang)</span>
+        </div>
+        <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30">CCTV Sebagian</span>
+      </div>
+      <div class="mt-1.5 flex items-center justify-between text-xs pl-5.5">
+        <span id="route1TimeDist" class="font-semibold text-slate-400">32 min • 14.1 km</span>
+        <span class="flex items-center space-x-1 text-amber-400 text-[11px] font-medium">
+          <span class="w-2 h-2 rounded-full bg-amber-500 inline-block"></span>
+          <span>Ramai</span>
+        </span>
+      </div>
+    </div>
+
+    <!-- Route 3 (Alternative 2) -->
+    <div id="routeCard2" onclick="selectRoute(2)" class="route-card cursor-pointer p-2.5 rounded-xl border border-surface-700/70 bg-surface-800/60 hover:bg-surface-750 transition mb-2">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center space-x-2">
+          <div class="radio-indicator w-3.5 h-3.5 rounded-full border border-slate-500 flex items-center justify-center">
+            <div class="w-1.5 h-1.5 rounded-full bg-transparent"></div>
+          </div>
+          <span class="font-bold text-xs text-slate-300">Rute Arteri (Ngurah Rai / Kranji)</span>
+        </div>
+        <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-700 text-slate-300 border border-slate-600">Jalur Arteri</span>
+      </div>
+      <div class="mt-1.5 flex items-center justify-between text-xs pl-5.5">
+        <span id="route2TimeDist" class="font-semibold text-slate-400">35 min • 15.3 km</span>
+        <span class="flex items-center space-x-1 text-slate-300 text-[11px] font-medium">
+          <span class="w-2 h-2 rounded-full bg-slate-400 inline-block"></span>
+          <span>Estimasi AI</span>
+        </span>
+      </div>
+    </div>
+
+    <!-- Active Route Detail Summary -->
+    <div class="pt-2 border-t border-surface-700/60 text-xs space-y-1">
+      <div class="flex items-center justify-between pb-1 border-b border-surface-700/40">
+        <span class="text-slate-400">Rute Terpilih:</span>
+        <span id="badgeActiveRouteName" class="text-indigo-300 font-bold">Rute Utama (Tol Becakayu)</span>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-slate-400">Estimasi Waktu:</span>
+        <span id="routeDetailTime" class="font-bold text-white font-mono">28 min</span>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-slate-400">Jarak Tempuh:</span>
+        <span id="routeDetailDistance" class="font-bold text-white font-mono">12.5 km</span>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-slate-400">Kondisi Jalan:</span>
+        <span id="routeDetailConditionBadge" class="text-emerald-400 font-bold">Lancar</span>
+      </div>
+    </div>
+
+    <!-- Tombol Mulai Navigasi Google Maps Style -->
+    <button id="btnStartNavigation" class="w-full mt-3 py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-md shadow-blue-600/20 flex items-center justify-center gap-2 transition active:scale-95">
+      <i data-lucide="navigation" class="w-4 h-4 fill-white"></i>
+      <span>Mulai Navigasi</span>
+    </button>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- FLOATING NAVIGATION HUD (GOOGLE MAPS NAVIGATION BAR) -->
+  <!-- ========================================================================= -->
+  <div id="navigationHud" class="fixed top-4 left-1/2 -translate-x-1/2 z-40 hidden w-[94vw] max-w-xl bg-surface-900 border border-surface-700/90 rounded-2xl p-3 shadow-2xl text-white">
+    <div class="flex items-center justify-between gap-3">
+      <div class="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 text-xl font-bold shrink-0">
+        <span id="navManeuverIcon">⬆️</span>
+      </div>
+      <div class="flex-1 min-w-0">
+        <div class="flex items-center gap-2">
+          <span id="navManeuverDist" class="text-xs font-black text-emerald-400 font-mono">1.2 km</span>
+          <span class="text-[10px] text-slate-400">•</span>
+          <span id="navRoadName" class="text-xs font-extrabold text-white truncate">Jl. KH Noer Ali / Kalimalang</span>
+        </div>
+        <p id="navNextInstruction" class="text-[11px] text-slate-300 truncate">Lurus terus mengikuti rute aktif</p>
+      </div>
+      <div class="text-right shrink-0">
+        <span id="navCurrentSpeed" class="text-sm font-black text-emerald-400 font-mono block leading-tight">46 <span class="text-[9px] font-normal text-slate-400">km/j</span></span>
+        <span id="navEtaRemaining" class="text-[10px] text-slate-400 font-mono">18 min • 8.4 km</span>
+      </div>
+      <button id="btnStopNavigation" title="Keluar Navigasi" class="w-8 h-8 rounded-lg bg-surface-800 hover:bg-red-500/20 hover:text-red-400 text-slate-400 flex items-center justify-center transition border border-surface-700 shrink-0">
+        <i data-lucide="square" class="w-3.5 h-3.5 fill-current"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- FLOATING DETOUR / JALAN TIKUS RECOMMENDATION BANNER (AUTO-REROUTE) -->
+  <!-- ========================================================================= -->
+  <div id="detourAlertBanner" class="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 hidden w-[94vw] max-w-md bg-surface-900 border-2 border-red-500/80 rounded-2xl p-4 shadow-2xl">
+    <div class="flex items-start gap-3">
+      <div class="w-10 h-10 rounded-xl bg-red-500/20 border border-red-500/40 flex items-center justify-center text-red-400 text-xl font-bold shrink-0">
+        ⚠️
+      </div>
+      <div class="flex-1">
+        <div class="flex items-center justify-between">
+          <h4 class="text-xs font-bold text-red-400 uppercase tracking-wide">Kepadatan Tinggi di Depan</h4>
+          <span id="detourCountdown" class="text-[10px] font-mono font-bold bg-red-500 text-white px-1.5 py-0.5 rounded">5s</span>
+        </div>
+        <p id="detourReason" class="text-[11px] text-slate-200 mt-0.5">Antrean padat terpantau CCTV. Kecepatan rata-rata menurun signifikan.</p>
+        
+        <div class="mt-2 p-2 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-[11px] text-emerald-300 flex items-center justify-between">
+          <span>⚡ <strong>Jalan Alternatif:</strong> Lewat Jl. Pemukiman / Kranji</span>
+          <span class="font-bold text-white font-mono">Hemat 9 Menit</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 mt-3">
+          <button id="btnAcceptDetour" class="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md transition active:scale-95 flex items-center justify-center gap-1.5">
+            <span>🔀 Ambil Rute Alternatif</span>
+          </button>
+          <button id="btnDismissDetour" class="py-2 px-3 rounded-xl bg-surface-800 hover:bg-surface-750 text-slate-300 text-xs font-semibold transition">
+            <span>Tetap di Rute</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- 9. MODAL ARSITEKTUR & INFORMASI SISTEM -->
+  <!-- ========================================================================= -->
+  <div id="docsModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-surface-850 border border-surface-700 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+      <!-- Modal Header -->
+      <div class="px-6 py-4 border-b border-surface-700 flex items-center justify-between bg-surface-800">
+        <div class="flex items-center space-x-3">
+          <div class="w-9 h-9 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
+            <i data-lucide="info" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="font-bold text-base text-white">Informasi Sistem TrafficMind</h3>
+            <p class="text-xs text-slate-400">Platform Pemantauan Lalu Lintas & Jaringan CCTV Nusantara</p>
+          </div>
+        </div>
+        <button onclick="closeDocsModal()" class="w-8 h-8 rounded-lg bg-surface-700/60 hover:bg-surface-600 text-slate-300 hover:text-white flex items-center justify-center transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Modal Body -->
+      <div class="p-6 overflow-y-auto space-y-4 text-xs text-slate-300 leading-relaxed">
+        <p>TrafficMind dirancang dengan arsitektur <strong>Map-First Navigation</strong>: peta interaktif sebagai tampilan utama rute dan navigasi, terintegrasi langsung dengan ribuan titik kamera CCTV pemantau jalan raya dan jalan tol.</p>
+        
+        <div class="grid grid-cols-2 gap-3 mt-3">
+          <div class="p-3 bg-surface-800 rounded-xl border border-surface-700">
+            <h4 class="font-bold text-blue-400 text-sm mb-1">Analisis Citra Lalu Lintas</h4>
+            <ul class="list-disc list-inside space-y-1 text-slate-400">
+              <li><strong>Deteksi Objek:</strong> Mengidentifikasi mobil, sepeda motor, bus, dan truk dari frame CCTV.</li>
+              <li><strong>Analisis Dua Jalur:</strong> Memisahkan perhitungan antrean sisi kiri dan kanan secara independen untuk mendeteksi kemacetan satu arah (asimetris).</li>
+              <li><strong>Estimasi Kecepatan:</strong> Estimasi kecepatan aktual berdasarkan optical flow pergerakan kendaraan.</li>
+            </ul>
+          </div>
+          <div class="p-3 bg-surface-800 rounded-xl border border-surface-700">
+            <h4 class="font-bold text-emerald-400 text-sm mb-1">Jaringan CCTV & Jalan</h4>
+            <ul class="list-disc list-inside space-y-1 text-slate-400">
+              <li><strong>CCTV Terintegrasi:</strong> 1.500+ titik kamera live di Jabodetabek, Tol Nasional, Jateng, Jabar, dan Banten.</li>
+              <li><strong>Indikator Kepadatan:</strong> Hijau (Lancar), Kuning (Ramai), Oranye (Padat), Merah (Macet).</li>
+              <li><strong>GPS Perangkat:</strong> Penentuan posisi pengguna secara real-time via Browser Geolocation API.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal Footer -->
+      <div class="px-6 py-3 border-t border-surface-700 bg-surface-800 flex justify-end">
+        <button onclick="closeDocsModal()" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs transition">Tutup Panduan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FULLSCREEN CCTV MODAL -->
+  <div id="cctvFullscreenModal" class="fixed inset-0 bg-black/95 z-50 hidden flex flex-col p-4">
+    <div class="flex items-center justify-between mb-2">
+      <div class="flex items-center space-x-2 text-white">
+        <i data-lucide="video" class="w-5 h-5 text-blue-400"></i>
+        <span class="font-bold text-sm" id="fsModalTitle">Siaran CCTV Fullscreen</span>
+      </div>
+      <button onclick="closeFullscreenModal()" class="w-8 h-8 rounded-lg bg-surface-700 text-white flex items-center justify-center">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+    <div class="flex-1 bg-black rounded-2xl overflow-hidden relative flex items-center justify-center">
+      <img id="fsCctvStreamImg" src="/api/v1/cctv/24/stream" alt="Fullscreen CCTV Stream" class="w-full h-full max-h-[85vh] object-contain block" />
+    </div>
+  </div>
+
+  <!-- APPLICATION LOGIC WITH CACHE BUSTING -->
+  <script src="app.js?v=20261126_search_no_slop_v13"></script>
+</body>
+</html>

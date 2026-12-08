@@ -1,0 +1,99 @@
+{
+  "type": "FeatureCollection",
+  "name": "TrafficMind_AI_Road_Network_Jakarta_Bekasi",
+  "crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:OGC:1.3:CRS84" } },
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "road_segment_id": "ROAD-TOL-BECAKAYU-01",
+        "name": "Jalan Tol Becakayu (Bekasi - Cawang - Kampung Melayu)",
+        "highway": "motorway",
+        "length_meters": 16000.0,
+        "max_speed_kmh": 80.0,
+        "has_cctv": true,
+        "primary_cctv_id": "CAM-BKS-BECAKAYU-01"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [106.8720, -6.2425],
+          [106.8950, -6.2440],
+          [106.9200, -6.2480],
+          [106.9530, -6.2510],
+          [106.9750, -6.2470],
+          [106.9940, -6.2420],
+          [106.9980, -6.2335],
+          [106.9998, -6.2255]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "road_segment_id": "ROAD-ART-KALIMALANG-01",
+        "name": "Jl. Raya Kalimalang (K.H. Noer Ali)",
+        "highway": "primary",
+        "length_meters": 14100.0,
+        "max_speed_kmh": 50.0,
+        "has_cctv": true,
+        "primary_cctv_id": "CAM-BKS-CAMAN-01"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [106.8750, -6.2450],
+          [106.9100, -6.2490],
+          [106.9450, -6.2520],
+          [106.9720, -6.2490],
+          [106.9940, -6.2450],
+          [106.9998, -6.2255]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "road_segment_id": "ROAD-ART-NGURAHRAI-01",
+        "name": "Jl. I Gusti Ngurah Rai - Jl. Jend. Sudirman Kranji",
+        "highway": "primary",
+        "length_meters": 15300.0,
+        "max_speed_kmh": 50.0,
+        "has_cctv": true,
+        "primary_cctv_id": "CAM-BKS-KRANJI-01"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [106.8850, -6.2150],
+          [106.9150, -6.2170],
+          [106.9450, -6.2210],
+          [106.9750, -6.2280],
+          [106.9998, -6.2255]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "road_segment_id": "ROAD-JKT-GATSU-01",
+        "name": "Jl. Jenderal Gatot Subroto",
+        "highway": "primary",
+        "length_meters": 6800.0,
+        "max_speed_kmh": 60.0,
+        "has_cctv": true,
+        "primary_cctv_id": "CAM-JKP-POLDA-01"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [106.8000, -6.2240],
+          [106.8150, -6.2300],
+          [106.8350, -6.2380],
+          [106.8550, -6.2420],
+          [106.8720, -6.2425]
+        ]
+      }
+    }
+  ]
+}

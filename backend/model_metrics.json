@@ -1,0 +1,43 @@
+{
+  "dataset_source": "100% Real Live CCTV (YOLO11 + OpenCV Frame Differencing)",
+  "dataset_file": "dataset/traffic_prediction/real_cctv_dataset.csv",
+  "trained_at": "2026-12-01T13:37:09.314426+07:00",
+  "total_rows": 80,
+  "train_rows": 64,
+  "test_rows": 16,
+  "unique_cameras": 26,
+  "time_range": {
+    "start": "2026-12-01 13:23:34",
+    "end": "2026-12-01 13:36:13"
+  },
+  "class_distribution": {
+    "Lancar": 47,
+    "Ramai": 28,
+    "Padat": 5
+  },
+  "rf_accuracy_pct": 50.0,
+  "gb_accuracy_pct": 50.0,
+  "top_features": [
+    "average_speed (17.7%)",
+    "speed_previous_15m (13.7%)",
+    "speed_previous_5m (13.6%)",
+    "speed_previous_10m (12.6%)",
+    "road_occupancy (11.9%)"
+  ],
+  "features_used": [
+    "hour",
+    "day_of_week",
+    "car_count",
+    "motorcycle_count",
+    "bus_count",
+    "truck_count",
+    "average_speed",
+    "road_occupancy",
+    "vehicle_flow",
+    "queue_length",
+    "speed_previous_5m",
+    "speed_previous_10m",
+    "speed_previous_15m",
+    "is_raining"
+  ]
+}
