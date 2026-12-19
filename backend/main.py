@@ -26,6 +26,7 @@ from typing import Dict, Any, List
 
 from fastapi import FastAPI, Response, Request, HTTPException, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -544,6 +545,7 @@ app = FastAPI(
 )
 
 # Enable CORS for all routes
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -1668,6 +1670,594 @@ def get_traffic_analytics():
             "top_features": top_feats
         }
     }
+
+def _format_osrm_instruction_id(step: dict) -> str:
+    maneuver = step.get("maneuver") or {}
+    m_type = (maneuver.get("type") or "").lower()
+    modifier = (maneuver.get("modifier") or "").lower()
+    road = (step.get("name") or "").strip()
+    road_part = f" ke {road}" if road else ""
+
+    mod_map = {
+        "left": "Belok kiri",
+        "slight left": "Serong kiri",
+        "sharp left": "Belok tajam kiri",
+        "right": "Belok kanan",
+        "slight right": "Serong kanan",
+        "sharp right": "Belok tajam kanan",
+        "uturn": "Putar balik",
+        "straight": "Lurus terus",
+    }
+
+    if m_type == "depart":
+        return f"Mulai perjalanan di {road}" if road else "Mulai perjalanan mengikuti jalan"
+    if m_type == "arrive":
+        return "Anda telah tiba di tujuan"
+    if m_type in ("roundabout", "rotary"):
+        exit_num = maneuver.get("exit")
+        if exit_num:
+            return f"Di bundaran ambil keluar ke-{exit_num}{road_part}"
+        return f"Ikuti bundaran{road_part}"
+    if m_type == "merge":
+        return f"Bergabung ke jalur{road_part}"
+    if m_type in ("on ramp", "off ramp"):
+        return f"Ambil jalur akses{road_part}"
+    if m_type == "fork":
+        act = mod_map.get(modifier, "Tetap di jalur")
+        return f"Di percabangan {act.lower()}{road_part}"
+
+    act = mod_map.get(modifier, "Lurus terus")
+    return f"{act}{road_part}" if road else act
+
+
+KRL_STATIONS = [
+    {"name": "Stasiun Cikarang", "lat": -6.2555, "lng": 107.1453, "line": "Cikarang Line"},
+    {"name": "Stasiun Tambun", "lat": -6.2610, "lng": 107.0566, "line": "Cikarang Line"},
+    {"name": "Stasiun Bekasi Timur", "lat": -6.2450, "lng": 107.0185, "line": "Cikarang Line"},
+    {"name": "Stasiun Bekasi", "lat": -6.2362, "lng": 106.9994, "line": "Cikarang Line"},
+    {"name": "Stasiun Kranji", "lat": -6.2244, "lng": 106.9794, "line": "Cikarang Line"},
+    {"name": "Stasiun Cakung", "lat": -6.2194, "lng": 106.9522, "line": "Cikarang Line"},
+    {"name": "Stasiun Klender Baru", "lat": -6.2175, "lng": 106.9403, "line": "Cikarang Line"},
+    {"name": "Stasiun Buaran", "lat": -6.2156, "lng": 106.9234, "line": "Cikarang Line"},
+    {"name": "Stasiun Klender", "lat": -6.2133, "lng": 106.8994, "line": "Cikarang Line"},
+    {"name": "Stasiun Jatinegara", "lat": -6.2151, "lng": 106.8703, "line": "Cikarang Line"},
+    {"name": "Stasiun Manggarai", "lat": -6.2099, "lng": 106.8502, "line": "Central Hub"},
+    {"name": "Stasiun Sudirman", "lat": -6.2024, "lng": 106.8235, "line": "Cikarang Line"},
+    {"name": "Stasiun Karet", "lat": -6.2012, "lng": 106.8162, "line": "Cikarang Line"},
+    {"name": "Stasiun Tanah Abang", "lat": -6.1857, "lng": 106.8109, "line": "Rangkasbitung / Cikarang"},
+    {"name": "Stasiun Cikini", "lat": -6.1986, "lng": 106.8413, "line": "Bogor Line"},
+    {"name": "Stasiun Gondangdia", "lat": -6.1860, "lng": 106.8325, "line": "Bogor Line"},
+    {"name": "Stasiun Juanda", "lat": -6.1668, "lng": 106.8305, "line": "Bogor Line"},
+    {"name": "Stasiun Jakarta Kota", "lat": -6.1376, "lng": 106.8146, "line": "Bogor / Tanjung Priok"},
+    {"name": "Stasiun Tebet", "lat": -6.2260, "lng": 106.8583, "line": "Bogor Line"},
+    {"name": "Stasiun Cawang", "lat": -6.2426, "lng": 106.8587, "line": "Bogor Line"},
+    {"name": "Stasiun Pasar Minggu", "lat": -6.2845, "lng": 106.8446, "line": "Bogor Line"},
+    {"name": "Stasiun Universitas Indonesia", "lat": -6.3607, "lng": 106.8318, "line": "Bogor Line"},
+    {"name": "Stasiun Pondok Cina", "lat": -6.3690, "lng": 106.8322, "line": "Bogor Line"},
+    {"name": "Stasiun Depok Baru", "lat": -6.3911, "lng": 106.8216, "line": "Bogor Line"},
+    {"name": "Stasiun Depok", "lat": -6.4049, "lng": 106.8172, "line": "Bogor Line"},
+    {"name": "Stasiun Bogor", "lat": -6.5957, "lng": 106.7905, "line": "Bogor Line"},
+    {"name": "Stasiun Duri", "lat": -6.1554, "lng": 106.8014, "line": "Tangerang Line"},
+    {"name": "Stasiun Tangerang", "lat": -6.1764, "lng": 106.6327, "line": "Tangerang Line"},
+    {"name": "Stasiun Serpong", "lat": -6.3199, "lng": 106.6650, "line": "Rangkasbitung Line"},
+]
+
+
+def _haversine_km_backend(a_lat: float, a_lng: float, b_lat: float, b_lng: float) -> float:
+    import math
+    dlat = math.radians(b_lat - a_lat)
+    dlng = math.radians(b_lng - a_lng)
+    x = (
+        math.sin(dlat / 2) ** 2
+        + math.cos(math.radians(a_lat))
+        * math.cos(math.radians(b_lat))
+        * math.sin(dlng / 2) ** 2
+    )
+    return 6371.0 * 2 * math.atan2(math.sqrt(x), math.sqrt(max(0.0, 1 - x)))
+
+
+@app.get("/api/v1/route")
+def get_accurate_road_route(
+    start_lat: float = Query(..., description="Latitude titik awal"),
+    start_lng: float = Query(..., description="Longitude titik awal"),
+    end_lat: float = Query(..., description="Latitude titik tujuan"),
+    end_lng: float = Query(..., description="Longitude titik tujuan"),
+    via_lat: float | None = Query(None, description="Opsional latitude titik detour"),
+    via_lng: float | None = Query(None, description="Opsional longitude titik detour"),
+    alternatives: bool = Query(True, description="Minta rute alternatif"),
+    mode: str = Query("car", description="Moda: car, motorcycle, krl, walking"),
+    allow_toll: bool = Query(False, description="Khusus Mobil jarak jauh (>= 6 km): izinkan lewat tol"),
+):
+    """
+    Proxy routing multi-moda (Mobil, Motor bebas tol, KRL Commuter, Jalan Kaki)
+    via OSRM Multi-Mirror dengan overview=full, geometries=geojson, dan instruksi bahasa Indonesia.
+    """
+    import urllib.request
+
+    mode_clean = (mode or "car").strip().lower()
+    straight_km = _haversine_km_backend(start_lat, start_lng, end_lat, end_lng)
+    can_use_toll = mode_clean == "car" and allow_toll and straight_km >= 5.0
+
+    # --- MODE KRL COMMUTER JABODETABEK ---
+    if mode_clean == "krl":
+        orig_st = min(
+            KRL_STATIONS,
+            key=lambda s: _haversine_km_backend(start_lat, start_lng, s["lat"], s["lng"]),
+        )
+        dest_st = min(
+            KRL_STATIONS,
+            key=lambda s: _haversine_km_backend(end_lat, end_lng, s["lat"], s["lng"]),
+        )
+        d_to_orig = _haversine_km_backend(start_lat, start_lng, orig_st["lat"], orig_st["lng"])
+        d_krl = _haversine_km_backend(orig_st["lat"], orig_st["lng"], dest_st["lat"], dest_st["lng"])
+        d_from_dest = _haversine_km_backend(dest_st["lat"], dest_st["lng"], end_lat, end_lng)
+        total_km = round(max(0.5, d_to_orig + d_krl + d_from_dest), 2)
+
+        if orig_st["name"] == dest_st["name"]:
+            # Terlalu dekat untuk KRL -> tetap hitung jalan kaki/ojek ke tujuan
+            krl_min = max(3, round(straight_km / 0.35))
+            return {
+                "status": "ok",
+                "provider": "krl-hybrid",
+                "mode": "krl",
+                "can_offer_toll": False,
+                "routes": [{
+                    "coords": [[round(start_lat, 6), round(start_lng, 6)], [round(end_lat, 6), round(end_lng, 6)]],
+                    "distance_m": round(straight_km * 1000, 1),
+                    "distance_km": round(straight_km, 2),
+                    "duration_s": krl_min * 60,
+                    "duration_min": krl_min,
+                    "summary": f"Jarak dekat (±{straight_km:.1f} km) — disarankan Motor / Jalan Kaki",
+                    "label": "Terlalu dekat untuk KRL (Stasiun sama)",
+                    "badge": "Info KRL",
+                    "uses_toll": False,
+                    "steps": [{
+                        "lat": round(start_lat, 6),
+                        "lng": round(start_lng, 6),
+                        "instruction": f"Titik awal & tujuan sama-sama dekat {orig_st['name']}, lebih cepat naik Motor atau Jalan Kaki.",
+                        "road": orig_st["name"],
+                        "distance_m": round(straight_km * 1000, 1),
+                    }],
+                }],
+            }
+
+        # Estimasi tarif KRL Commuter: Rp 3.000 untuk 25 km pertama + Rp 1.000 tiap 10 km berikutnya
+        fare = 3000 + max(0, int((d_krl - 25) // 10) + (1 if d_krl > 25 else 0)) * 1000
+        # Estimasi waktu: akses stasiun (ojek/jalan) + KRL (~38 km/j + 6 mnt tunggu) + akses akhir
+        est_min = max(12, round((d_to_orig / 20.0) * 60 + (d_krl / 38.0) * 60 + 6 + (d_from_dest / 20.0) * 60))
+
+        # Ambil akses jalan riil ke stasiun awal & dari stasiun tujuan via OSRM
+        def _quick_road_leg(a_lat, a_lng, b_lat, b_lng):
+            try:
+                u = f"https://router.project-osrm.org/route/v1/driving/{a_lng:.6f},{a_lat:.6f};{b_lng:.6f},{b_lat:.6f}?overview=simplified&geometries=geojson"
+                rq = urllib.request.Request(u, headers={"User-Agent": "Lintara-TrafficMind/2.0"})
+                with urllib.request.urlopen(rq, timeout=4) as rp:
+                    jd = json.loads(rp.read().decode("utf-8"))
+                pts = ((jd.get("routes") or [{}])[0].get("geometry") or {}).get("coordinates") or []
+                if len(pts) >= 2:
+                    return [[round(p[1], 6), round(p[0], 6)] for p in pts]
+            except Exception:
+                pass
+            return [[round(a_lat, 6), round(a_lng, 6)], [round(b_lat, 6), round(b_lng, 6)]]
+
+        leg1 = _quick_road_leg(start_lat, start_lng, orig_st["lat"], orig_st["lng"])
+        leg3 = _quick_road_leg(dest_st["lat"], dest_st["lng"], end_lat, end_lng)
+        krl_coords = leg1 + [[orig_st["lat"], orig_st["lng"]], [dest_st["lat"], dest_st["lng"]]] + leg3
+
+        fare_str = f"Rp {fare:,}".replace(",", ".")
+        return {
+            "status": "ok",
+            "provider": "krl-jabodetabek",
+            "mode": "krl",
+            "can_offer_toll": False,
+            "routes": [{
+                "coords": krl_coords,
+                "distance_m": round(total_km * 1000, 1),
+                "distance_km": total_km,
+                "duration_s": est_min * 60,
+                "duration_min": est_min,
+                "summary": f"{orig_st['name']} → {dest_st['name']} ({fare_str})",
+                "label": f"KRL: {orig_st['name'].replace('Stasiun ', 'St. ')} → {dest_st['name'].replace('Stasiun ', 'St. ')}",
+                "badge": f"KRL · {fare_str}",
+                "uses_toll": False,
+                "steps": [
+                    {
+                        "lat": round(start_lat, 6),
+                        "lng": round(start_lng, 6),
+                        "instruction": f"Menuju {orig_st['name']} ({d_to_orig:.1f} km)",
+                        "road": orig_st["name"],
+                        "distance_m": round(d_to_orig * 1000, 1),
+                    },
+                    {
+                        "lat": orig_st["lat"],
+                        "lng": orig_st["lng"],
+                        "instruction": f"Naik KRL ({orig_st['line']}) ke {dest_st['name']} · Tarif {fare_str}",
+                        "road": f"KRL {orig_st['line']}",
+                        "distance_m": round(d_krl * 1000, 1),
+                    },
+                    {
+                        "lat": dest_st["lat"],
+                        "lng": dest_st["lng"],
+                        "instruction": f"Turun di {dest_st['name']}, lanjut ke tujuan ({d_from_dest:.1f} km)",
+                        "road": dest_st["name"],
+                        "distance_m": round(d_from_dest * 1000, 1),
+                    },
+                ],
+            }],
+        }
+
+    # --- MODE MOBIL / MOTOR / JALAN KAKI VIA OSRM ---
+    coords_parts = [f"{start_lng:.6f},{start_lat:.6f}"]
+    if via_lat is not None and via_lng is not None:
+        coords_parts.append(f"{via_lng:.6f},{via_lat:.6f}")
+    coords_parts.append(f"{end_lng:.6f},{end_lat:.6f}")
+    coord_str = ";".join(coords_parts)
+    alt_flag = "true" if (alternatives and via_lat is None) else "false"
+    exclude_param = "" if can_use_toll else "&exclude=motorway"
+
+    if mode_clean == "walking":
+        mirrors = [
+            f"https://routing.openstreetmap.de/routed-foot/route/v1/foot/{coord_str}?overview=full&geometries=geojson&steps=true&alternatives={alt_flag}",
+            f"https://router.project-osrm.org/route/v1/foot/{coord_str}?overview=full&geometries=geojson&steps=true&alternatives={alt_flag}",
+        ]
+    else:
+        mirrors = [
+            f"https://router.project-osrm.org/route/v1/driving/{coord_str}?overview=full&geometries=geojson&steps=true&alternatives={alt_flag}{exclude_param}",
+            f"https://routing.openstreetmap.de/routed-car/route/v1/driving/{coord_str}?overview=full&geometries=geojson&steps=true&alternatives={alt_flag}{exclude_param}",
+            # Fallback tanpa exclude jika mirror menolak exclude=motorway
+            f"https://router.project-osrm.org/route/v1/driving/{coord_str}?overview=full&geometries=geojson&steps=true&alternatives={alt_flag}",
+        ]
+
+    last_err = ""
+    for url in mirrors:
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "Lintara-TrafficMind/2.0 (RoadRouting)"},
+            )
+            with urllib.request.urlopen(req, timeout=9) as resp:
+                if resp.status != 200:
+                    last_err = f"HTTP {resp.status}"
+                    continue
+                data = json.loads(resp.read().decode("utf-8"))
+            raw_routes = data.get("routes") or []
+            if not raw_routes:
+                last_err = data.get("code") or "NoRoute"
+                continue
+
+            formatted = []
+            for r_idx, r in enumerate(raw_routes[:3]):
+                geom = (r.get("geometry") or {}).get("coordinates") or []
+                latlngs = [[round(pt[1], 6), round(pt[0], 6)] for pt in geom if len(pt) >= 2]
+                if len(latlngs) < 2:
+                    continue
+
+                steps_out = []
+                road_names = []
+                uses_toll = False
+                for leg in r.get("legs") or []:
+                    for st in leg.get("steps") or []:
+                        loc = (st.get("maneuver") or {}).get("location") or []
+                        rname = (st.get("name") or "").strip()
+                        if rname:
+                            low_rn = rname.lower()
+                            if "tol " in low_rn or low_rn.startswith("tol") or "jalan tol" in low_rn or "toll" in low_rn:
+                                uses_toll = True
+                            if rname not in road_names:
+                                road_names.append(rname)
+                        if len(loc) >= 2:
+                            steps_out.append({
+                                "lat": round(loc[1], 6),
+                                "lng": round(loc[0], 6),
+                                "instruction": _format_osrm_instruction_id(st),
+                                "road": rname or "Jalan Raya",
+                                "distance_m": round(float(st.get("distance") or 0), 1),
+                            })
+
+                dist_m = float(r.get("distance") or 0)
+                dist_km = round(dist_m / 1000.0, 2)
+                dur_s = float(r.get("duration") or 0)
+
+                if mode_clean == "walking":
+                    dur_min = max(1, round((dist_km / 4.8) * 60.0))
+                elif mode_clean == "motorcycle":
+                    # Motor di jalan perkotaan rata-rata lebih gesit ~15-20%
+                    dur_min = max(1, round((dur_s / 60.0) * 0.84))
+                else:
+                    dur_min = max(1, round(dur_s / 60.0))
+
+                main_road = road_names[0] if road_names else "Jalan Utama"
+                summary = " → ".join(road_names[:2]) if road_names else main_road
+                prefix = "Rute Tercepat" if r_idx == 0 else f"Alternatif {r_idx}"
+                if mode_clean == "car" and uses_toll:
+                    label = f"{prefix} (Via Tol · {main_road})"
+                    badge = "Via Tol"
+                elif mode_clean == "motorcycle":
+                    label = f"{prefix} ({main_road})"
+                    badge = "Motor · Non-Tol"
+                elif mode_clean == "walking":
+                    label = f"Jalan Kaki ({main_road})"
+                    badge = "Pejalan Kaki"
+                else:
+                    label = f"{prefix} ({main_road})"
+                    badge = "Jalan Biasa"
+
+                formatted.append({
+                    "coords": latlngs,
+                    "distance_m": round(dist_m, 1),
+                    "distance_km": dist_km,
+                    "duration_s": dur_min * 60,
+                    "duration_min": dur_min,
+                    "summary": summary,
+                    "label": label,
+                    "badge": badge,
+                    "uses_toll": uses_toll,
+                    "steps": steps_out,
+                })
+
+            if formatted:
+                return {
+                    "status": "ok",
+                    "provider": "osrm",
+                    "mode": mode_clean,
+                    "can_offer_toll": mode_clean == "car" and formatted[0]["distance_km"] >= 6.0,
+                    "routes": formatted,
+                }
+        except Exception as exc:
+            last_err = str(exc)
+            continue
+
+    return {
+        "status": "error",
+        "message": f"Gagal mengambil rute jalan dari OSRM: {last_err}",
+        "mode": mode_clean,
+        "can_offer_toll": False,
+        "routes": [],
+    }
+
+
+_SEARCH_CACHE: dict[str, tuple[float, list]] = {}
+
+
+@app.get("/api/v1/search")
+def search_places_multi_engine(
+    q: str = Query(..., min_length=2, description="Nama tempat, kafe, jalan, atau daerah"),
+    lat: float = Query(-6.2383, description="Latitude GPS pengguna untuk prioritas jarak terdekat"),
+    lng: float = Query(106.9756, description="Longitude GPS pengguna untuk prioritas jarak terdekat"),
+    limit: int = Query(12, ge=3, le=25),
+):
+    """
+    Pencarian lokasi & POI ultra-cepat (< 1 detik):
+    Cache memori 5 menit + paralel ArcGIS Suggest (top-5) & Photon (timeout ketat 2.2s).
+    Nominatim hanya dipanggil sebagai cadangan jika hasil kosong.
+    """
+    import concurrent.futures
+    import math
+    import time as _time
+    import urllib.parse
+    import urllib.request
+
+    query_clean = q.strip()
+    cache_key = f"{query_clean.lower()}|{round(lat, 2)}|{round(lng, 2)}"
+    cached = _SEARCH_CACHE.get(cache_key)
+    if cached and (_time.time() - cached[0]) < 300:
+        return {
+            "status": "ok",
+            "query": query_clean,
+            "cached": True,
+            "count": len(cached[1][:limit]),
+            "results": cached[1][:limit],
+        }
+
+    enc_q = urllib.parse.quote(query_clean)
+    headers = {"User-Agent": "Lintara-TrafficMind/2.0 (PlaceSearch)"}
+
+    def _dist_km(a_lat: float, a_lng: float, b_lat: float, b_lng: float) -> float:
+        dlat = math.radians(b_lat - a_lat)
+        dlng = math.radians(b_lng - a_lng)
+        x = (
+            math.sin(dlat / 2) ** 2
+            + math.cos(math.radians(a_lat))
+            * math.cos(math.radians(b_lat))
+            * math.sin(dlng / 2) ** 2
+        )
+        return 6371.0 * 2 * math.atan2(math.sqrt(x), math.sqrt(max(0.0, 1 - x)))
+
+    def _fetch_arcgis_suggest():
+        out = []
+        try:
+            suggest_url = (
+                "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest"
+                f"?text={enc_q}&location={lng:.5f},{lat:.5f}&countryCode=IDN&maxSuggestions=5&f=pjson"
+            )
+            req = urllib.request.Request(suggest_url, headers=headers)
+            with urllib.request.urlopen(req, timeout=2.8) as resp:
+                sdata = json.loads(resp.read().decode("utf-8"))
+            suggestions = [s for s in (sdata.get("suggestions") or []) if not s.get("isCollection")][:5]
+            if not suggestions:
+                return out
+
+            def _resolve_one(sug):
+                try:
+                    mk = urllib.parse.quote(sug.get("magicKey") or "")
+                    stext = urllib.parse.quote(sug.get("text") or query_clean)
+                    f_url = (
+                        "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates"
+                        f"?SingleLine={stext}&magicKey={mk}&outFields=PlaceName,Place_addr,Type&maxLocations=1&f=pjson"
+                    )
+                    r2 = urllib.request.Request(f_url, headers=headers)
+                    with urllib.request.urlopen(r2, timeout=2.5) as resp2:
+                        d2 = json.loads(resp2.read().decode("utf-8"))
+                    cands = d2.get("candidates") or []
+                    if not cands:
+                        return None
+                    c = cands[0]
+                    loc = c.get("location") or {}
+                    attrs = c.get("attributes") or {}
+                    if "y" not in loc or "x" not in loc:
+                        return None
+                    raw_text = (sug.get("text") or "").strip()
+                    name = (attrs.get("PlaceName") or raw_text.split(",")[0] or query_clean).strip()
+                    addr = (attrs.get("Place_addr") or raw_text or c.get("address") or "Indonesia").strip()
+                    return {
+                        "name": name,
+                        "category": attrs.get("Type") or "Tempat / POI",
+                        "address": addr,
+                        "lat": round(float(loc["y"]), 6),
+                        "lng": round(float(loc["x"]), 6),
+                        "source": "arcgis-suggest",
+                    }
+                except Exception:
+                    return None
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=5) as sub_ex:
+                for res_item in sub_ex.map(_resolve_one, suggestions):
+                    if res_item:
+                        out.append(res_item)
+        except Exception:
+            pass
+        return out
+
+    def _fetch_photon():
+        out = []
+        try:
+            url = f"https://photon.komoot.io/api/?q={enc_q}&lat={lat:.5f}&lon={lng:.5f}&limit=8"
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=2.8) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            for f in data.get("features") or []:
+                props = f.get("properties") or {}
+                coords = (f.get("geometry") or {}).get("coordinates") or []
+                if len(coords) < 2:
+                    continue
+                country = (props.get("countrycode") or "").upper()
+                if country and country != "ID":
+                    continue
+                name = (props.get("name") or props.get("street") or props.get("city") or query_clean).strip()
+                addr_parts = [
+                    p
+                    for p in [
+                        props.get("street"),
+                        props.get("district") or props.get("locality"),
+                        props.get("city") or props.get("county"),
+                        props.get("state"),
+                    ]
+                    if p and str(p).strip()
+                ]
+                out.append({
+                    "name": name,
+                    "category": props.get("osm_value") or "Lokasi Peta",
+                    "address": ", ".join(dict.fromkeys(addr_parts)) or "Indonesia",
+                    "lat": round(float(coords[1]), 6),
+                    "lng": round(float(coords[0]), 6),
+                    "source": "photon",
+                })
+        except Exception:
+            pass
+        return out
+
+    def _fetch_nominatim():
+        out = []
+        try:
+            url = (
+                f"https://nominatim.openstreetmap.org/search?q={enc_q}"
+                "&countrycodes=id&format=jsonv2&addressdetails=1&limit=6"
+            )
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=2.5) as resp:
+                rows = json.loads(resp.read().decode("utf-8"))
+            for r in rows or []:
+                if "lat" not in r or "lon" not in r:
+                    continue
+                name = (r.get("name") or (r.get("display_name") or "").split(",")[0] or query_clean).strip()
+                out.append({
+                    "name": name,
+                    "category": r.get("type") or r.get("category") or "Wilayah / Jalan",
+                    "address": r.get("display_name") or "Indonesia",
+                    "lat": round(float(r["lat"]), 6),
+                    "lng": round(float(r["lon"]), 6),
+                    "source": "nominatim",
+                })
+        except Exception:
+            pass
+        return out
+
+    def _fetch_google_places():
+        api_key = os.environ.get("GOOGLE_PLACES_API_KEY", "").strip()
+        if not api_key:
+            return []
+        out = []
+        try:
+            url = (
+                "https://maps.googleapis.com/maps/api/place/textsearch/json"
+                f"?query={enc_q}&location={lat:.5f},{lng:.5f}&radius=25000&language=id&region=id&key={api_key}"
+            )
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            for r in (data.get("results") or [])[:8]:
+                loc = ((r.get("geometry") or {}).get("location")) or {}
+                if "lat" not in loc or "lng" not in loc:
+                    continue
+                out.append({
+                    "name": r.get("name") or query_clean,
+                    "category": (r.get("types") or ["Tempat"])[0].replace("_", " ").title(),
+                    "address": r.get("formatted_address") or "Indonesia",
+                    "lat": round(float(loc["lat"]), 6),
+                    "lng": round(float(loc["lng"]), 6),
+                    "source": "google",
+                })
+        except Exception:
+            pass
+        return out
+
+    # Jalur cepat paralel: ArcGIS Suggest + Photon (+ Google Places jika ada key)
+    combined = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+        futs = [
+            ex.submit(_fetch_arcgis_suggest),
+            ex.submit(_fetch_photon),
+            ex.submit(_fetch_google_places),
+        ]
+        try:
+            for fut in concurrent.futures.as_completed(futs, timeout=4.0):
+                try:
+                    combined.extend(fut.result() or [])
+                except Exception:
+                    pass
+        except concurrent.futures.TimeoutError:
+            pass
+
+    # Hanya panggil Nominatim jika jalur cepat belum menemukan hasil
+    if not combined:
+        combined.extend(_fetch_nominatim())
+
+    # Deduplikasi berdasarkan kedekatan koordinat (< 80 meter) agar cabang berbeda tetap muncul
+    deduped = []
+    for item in combined:
+        is_dup = False
+        for existing in deduped:
+            if _dist_km(item["lat"], item["lng"], existing["lat"], existing["lng"]) < 0.08:
+                is_dup = True
+                break
+        if not is_dup:
+            item["dist_km"] = round(_dist_km(lat, lng, item["lat"], item["lng"]), 2)
+            deduped.append(item)
+
+    deduped.sort(key=lambda x: x["dist_km"])
+    if deduped:
+        if len(_SEARCH_CACHE) > 250:
+            _SEARCH_CACHE.clear()
+        _SEARCH_CACHE[cache_key] = (_time.time(), deduped)
+
+    return {
+        "status": "ok",
+        "query": query_clean,
+        "cached": False,
+        "count": len(deduped[:limit]),
+        "results": deduped[:limit],
+    }
+
 
 # -----------------------------------------------------------------------------
 # 4. WEBSOCKET REAL-TIME TRAFFIC BROADCAST

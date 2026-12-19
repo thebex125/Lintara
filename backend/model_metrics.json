@@ -1,28 +1,67 @@
 {
   "dataset_source": "100% Real Live CCTV (YOLO11 + OpenCV Frame Differencing)",
   "dataset_file": "dataset/traffic_prediction/real_cctv_dataset.csv",
-  "trained_at": "2026-12-01T13:37:09.314426+07:00",
-  "total_rows": 80,
-  "train_rows": 64,
-  "test_rows": 16,
-  "unique_cameras": 26,
+  "trained_at": "2026-12-08T17:26:18.742958+07:00",
+  "total_rows": 240,
+  "train_rows": 192,
+  "test_rows": 48,
+  "unique_cameras": 73,
   "time_range": {
     "start": "2026-12-01 13:23:34",
-    "end": "2026-12-01 13:36:13"
+    "end": "2026-12-08 16:58:04"
   },
   "class_distribution": {
-    "Lancar": 47,
-    "Ramai": 28,
-    "Padat": 5
+    "Lancar": 157,
+    "Ramai": 53,
+    "Padat": 30
   },
-  "rf_accuracy_pct": 50.0,
-  "gb_accuracy_pct": 50.0,
+  "rf_accuracy_pct": 66.67,
+  "rf_f1_weighted_pct": 60.88,
+  "rf_oob_score_pct": 63.02,
+  "rf_best_params": {
+    "max_depth": 6,
+    "min_samples_leaf": 2,
+    "n_estimators": 100
+  },
+  "gb_accuracy_pct": 72.92,
+  "model_comparison": [
+    {
+      "model": "Logistic Regression (Baseline)",
+      "accuracy_pct": 50.0,
+      "f1_macro_pct": 30.21,
+      "f1_weighted_pct": 49.61,
+      "roc_auc_pct": 54.38
+    },
+    {
+      "model": "Decision Tree (Pruned)",
+      "accuracy_pct": 52.08,
+      "f1_macro_pct": 41.11,
+      "f1_weighted_pct": 54.52,
+      "roc_auc_pct": 53.88
+    },
+    {
+      "model": "Random Forest (Tuned)",
+      "accuracy_pct": 66.67,
+      "f1_macro_pct": 40.41,
+      "f1_weighted_pct": 60.88,
+      "roc_auc_pct": 74.0
+    },
+    {
+      "model": "Gradient Boosting (Tuned)",
+      "accuracy_pct": 72.92,
+      "f1_macro_pct": 37.51,
+      "f1_weighted_pct": 63.04,
+      "roc_auc_pct": 63.93
+    }
+  ],
+  "pca_explained_variance_2d_pct": 55.07,
+  "kmeans_silhouette_score": 0.3364,
   "top_features": [
-    "average_speed (17.7%)",
-    "speed_previous_15m (13.7%)",
-    "speed_previous_5m (13.6%)",
-    "speed_previous_10m (12.6%)",
-    "road_occupancy (11.9%)"
+    "speed_previous_15m (20.4%)",
+    "speed_previous_10m (14.2%)",
+    "hour (12.5%)",
+    "speed_previous_5m (10.7%)",
+    "average_speed (9.5%)"
   ],
   "features_used": [
     "hour",

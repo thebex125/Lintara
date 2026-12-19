@@ -428,7 +428,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   setInterval(() => {
     if (!document.hidden) fetchCctvFromApi(false);
-  }, 25000);
+  }, 90000);
 });
 
 // Fetch CCTV and AI detection data from backend endpoint /api/v1/cctv (Hanya Kamera Online)
@@ -645,6 +645,7 @@ function setMapLayer(type) {
 function initMap() {
   const mapCenter = [-6.2250, 106.8900];
   map = L.map('map', {
+    preferCanvas: true,
     zoomControl: false,
     attributionControl: false
   }).setView(mapCenter, 12);
@@ -664,8 +665,14 @@ function initMap() {
   }
   renderCameraMarkers();
 
-  // Klik pada peta untuk memilih titik tujuan baru
-  map.on('click', (e) => {
+  // Klik biasa di peta hanya menutup dropdown pencarian (tidak memunculkan popup)
+  map.on('click', () => {
+    const dd = document.getElementById('searchResultsDropdown');
+    if (dd) dd.classList.add('hidden');
+  });
+
+  // Klik kanan (atau tekan tahan di HP) baru memunculkan popup Pilih Titik di Peta
+  map.on('contextmenu', (e) => {
     if (e.originalEvent && e.originalEvent.target && e.originalEvent.target.closest && e.originalEvent.target.closest('.leaflet-marker-icon')) {
       return;
     }
@@ -678,7 +685,7 @@ function initMap() {
     if (markerRenderDebounce) clearTimeout(markerRenderDebounce);
     markerRenderDebounce = setTimeout(() => {
       renderCameraMarkers();
-    }, 120);
+    }, 280);
   };
   map.on('moveend', onMapViewportChanged);
   map.on('zoomend', onMapViewportChanged);
@@ -1056,6 +1063,125 @@ function addOriginDestinationMarkers() {
   });
 }
 
+let currentTransportMode = 'car'; // 'car' | 'motorcycle' | 'krl' | 'walking'
+let allowTollForCar = false;
+
+window.setTransportMode = function(mode) {
+  currentTransportMode = mode || 'car';
+  if (currentTransportMode !== 'car') {
+    allowTollForCar = false;
+    const cb = document.getElementById('toggleAllowToll');
+    if (cb) cb.checked = false;
+    const lbl = document.getElementById('tollToggleLabel');
+    if (lbl) lbl.innerText = 'OFF';
+  }
+  document.querySelectorAll('.transport-mode-btn').forEach(btn => {
+    const isAct = btn.getAttribute('data-mode') === currentTransportMode;
+    btn.className = isAct
+      ? 'transport-mode-btn py-1.5 px-1 rounded-xl border border-blue-500/70 bg-blue-600/20 text-white text-[11px] font-bold flex flex-col items-center gap-0.5 transition'
+      : 'transport-mode-btn py-1.5 px-1 rounded-xl border border-surface-700 bg-surface-800/70 text-slate-300 hover:text-white text-[11px] font-semibold flex flex-col items-center gap-0.5 transition';
+  });
+  activeRouteIndex = 0;
+  if (isRouteActive && currentDestinationCoords) {
+    recalculateRoutesFromGps();
+  }
+};
+
+window.toggleAllowToll = function(checked) {
+  allowTollForCar = Boolean(checked);
+  const lbl = document.getElementById('tollToggleLabel');
+  if (lbl) {
+    lbl.innerText = allowTollForCar ? 'ON' : 'OFF';
+    lbl.className = allowTollForCar
+      ? 'text-[10px] font-bold text-blue-400'
+      : 'text-[10px] font-bold text-slate-400';
+  }
+  activeRouteIndex = 0;
+  if (isRouteActive && currentDestinationCoords) {
+    recalculateRoutesFromGps();
+  }
+};
+
+async function fetchRoadRoutesFromApi(start, dest, via = null) {
+  const params = new URLSearchParams({
+    start_lat: String(start[0]),
+    start_lng: String(start[1]),
+    end_lat: String(dest[0]),
+    end_lng: String(dest[1]),
+    alternatives: via ? 'false' : 'true',
+    mode: currentTransportMode,
+    allow_toll: currentTransportMode === 'car' && allowTollForCar ? 'true' : 'false',
+  });
+  if (via) {
+    params.set('via_lat', String(via[0]));
+    params.set('via_lng', String(via[1]));
+  }
+
+  // 1. Primary: Backend Multi-Modal OSRM / KRL Proxy
+  try {
+    const res = await fetch(`/api/v1/route?${params.toString()}`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.status === 'ok' && Array.isArray(data.routes) && data.routes.length > 0) {
+        return {
+          routes: data.routes,
+          canOfferToll: Boolean(data.can_offer_toll),
+        };
+      }
+    }
+  } catch (err) {
+    console.debug('Backend /api/v1/route error:', err);
+  }
+
+  // 2. Fallback langsung ke OSRM publik jika backend proxy timeout
+  try {
+    const coordStr = via
+      ? `${start[1]},${start[0]};${via[1]},${via[0]};${dest[1]},${dest[0]}`
+      : `${start[1]},${start[0]};${dest[1]},${dest[0]}`;
+    const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson&steps=true&alternatives=${via ? 'false' : 'true'}`;
+    const res = await fetch(osrmUrl);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.routes && data.routes.length > 0) {
+        const mapped = data.routes.map((r, rIdx) => {
+          const steps = [];
+          (r.legs || []).forEach((leg) => {
+            (leg.steps || []).forEach((st) => {
+              const loc = st.maneuver?.location;
+              if (loc && loc.length >= 2) {
+                steps.push({
+                  lat: loc[1],
+                  lng: loc[0],
+                  instruction: st.name ? `Ikuti ${st.name}` : 'Lurus terus mengikuti jalan',
+                  road: st.name || 'Jalan Raya',
+                  distance_m: st.distance || 0,
+                });
+              }
+            });
+          });
+          const mainRoad = steps[0]?.road || 'Jalan Utama';
+          return {
+            coords: r.geometry.coordinates.map((pt) => [pt[1], pt[0]]),
+            distance_m: r.distance,
+            distance_km: Number((r.distance / 1000).toFixed(2)),
+            duration_s: r.duration,
+            duration_min: Math.max(1, Math.round(r.duration / 60)),
+            summary: mainRoad,
+            label: rIdx === 0 ? `Rute Tercepat (${mainRoad})` : `Alternatif ${rIdx} (${mainRoad})`,
+            badge: 'Jalan Biasa',
+            steps,
+          };
+        });
+        return { routes: mapped, canOfferToll: currentTransportMode === 'car' && mapped[0].distance_km >= 6 };
+      }
+    }
+  } catch (err) {
+    console.debug('Direct OSRM error:', err);
+  }
+
+  return null;
+}
+
 async function recalculateRoutesFromGps() {
   if (!isRouteActive || !currentDestinationCoords) {
     clearRoutes();
@@ -1064,46 +1190,65 @@ async function recalculateRoutesFromGps() {
   const start = currentOriginCoords;
   const dest = currentDestinationCoords;
 
-  try {
-    // Rute belokan presisi mengikuti jalan raya nyata via Mapbox Directions API
-    const dirUrl = `https://api.mapbox.com/directions/v5/mapbox/driving/${start[1]},${start[0]};${dest[1]},${dest[0]}?geometries=geojson&alternatives=true&overview=full&steps=true&access_token=${MAPBOX_ACCESS_TOKEN}`;
-    const res = await fetch(dirUrl);
-    if (res.ok) {
-      const data = await res.json();
-      if (data.routes && data.routes.length > 0) {
-        data.routes.forEach((route, idx) => {
-          if (idx < ROUTE_DATA.length) {
-            ROUTE_DATA[idx].coords = route.geometry.coordinates.map(pt => [pt[1], pt[0]]);
-            const dKm = (route.distance / 1000).toFixed(1);
-            const mEst = Math.max(1, Math.round(route.duration / 60));
-            ROUTE_DATA[idx].distance = `${dKm} km`;
-            ROUTE_DATA[idx].time = `${mEst} min`;
-          }
-        });
+  const routeResp = await fetchRoadRoutesFromApi(start, dest);
+  if (routeResp && routeResp.routes && routeResp.routes.length > 0) {
+    const roadRoutes = routeResp.routes;
+    if (activeRouteIndex >= roadRoutes.length) activeRouteIndex = 0;
 
-        ROUTE_DATA.forEach((r, idx) => {
-          const el = document.getElementById(`route${idx}TimeDist`);
-          if (el) el.innerHTML = `${r.time} <span class="text-slate-500 font-normal">•</span> ${r.distance}`;
-        });
-
-        const selRoute = ROUTE_DATA[activeRouteIndex];
-        if (selRoute) {
-          const distEl = document.getElementById('routeDetailDistance');
-          const timeEl = document.getElementById('routeDetailTime');
-          if (distEl) distEl.innerText = `${selRoute.distance} >`;
-          if (timeEl) timeEl.innerText = `${selRoute.time} >`;
-        }
-
-        renderRoutes();
-        addOriginDestinationMarkers();
-        return;
+    // Tampilkan opsi "Lewat Tol" HANYA untuk Mobil jarak jauh (>= 6 km)
+    const tollBar = document.getElementById('tollToggleBar');
+    if (tollBar) {
+      if (routeResp.canOfferToll && currentTransportMode === 'car') {
+        tollBar.classList.remove('hidden');
+      } else {
+        tollBar.classList.add('hidden');
       }
     }
-  } catch (err) {
-    console.debug('Mapbox directions error:', err);
+
+    const optBadge = document.getElementById('routeOptionCountBadge');
+    if (optBadge) optBadge.innerText = `${roadRoutes.length} Opsi`;
+
+    ROUTE_DATA.forEach((slot, idx) => {
+      const cardEl = document.getElementById(`routeCard${idx}`);
+      if (idx < roadRoutes.length) {
+        const src = roadRoutes[idx];
+        slot.name = src.label || `Rute ${idx + 1} (${src.summary || 'Jalan Raya'})`;
+        slot.coords = src.coords;
+        slot.steps = src.steps || [];
+        slot.distance = `${src.distance_km.toFixed(1)} km`;
+        slot.time = `${src.duration_min} min`;
+        slot.roadSummary = src.summary || slot.name;
+        slot.isDetour = false;
+
+        if (cardEl) cardEl.classList.remove('hidden');
+        const nameEl = document.getElementById(`route${idx}Name`);
+        if (nameEl) nameEl.innerText = slot.name;
+        const badgeEl = document.getElementById(`route${idx}Badge`);
+        if (badgeEl && src.badge) badgeEl.innerText = src.badge;
+        const tdEl = document.getElementById(`route${idx}TimeDist`);
+        if (tdEl) tdEl.innerHTML = `${slot.time} <span class="text-slate-500 font-normal">•</span> ${slot.distance}`;
+      } else {
+        slot.coords = [];
+        if (cardEl) cardEl.classList.add('hidden');
+      }
+    });
+
+    const selRoute = ROUTE_DATA[activeRouteIndex];
+    if (selRoute) {
+      const activeNameEl = document.getElementById('badgeActiveRouteName');
+      const distEl = document.getElementById('routeDetailDistance');
+      const timeEl = document.getElementById('routeDetailTime');
+      if (activeNameEl) activeNameEl.innerText = selRoute.name;
+      if (distEl) distEl.innerText = `${selRoute.distance} >`;
+      if (timeEl) timeEl.innerText = `${selRoute.time} >`;
+    }
+
+    renderRoutes();
+    addOriginDestinationMarkers();
+    return;
   }
 
-  // Fallback Haversine jika offline atau diluar jangkauan
+  // Fallback Haversine hanya jika benar-benar offline tanpa koneksi internet
   const dLat = (dest[0] - start[0]) * Math.PI / 180;
   const dLon = (dest[1] - start[1]) * Math.PI / 180;
   const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
@@ -1294,9 +1439,9 @@ function renderCameraMarkers() {
   // Gunakan radius dinamis: saat zoom dekat (lingkungan sempit), perluas radius pencarian
   // agar kamera di jalan protokol sekitar tetap terlihat dan tidak hilang dari pandangan
   const zoom = map.getZoom();
-  const padRatio = zoom >= 14 ? 1.8 : (zoom >= 12 ? 0.6 : 0.2);
+  const padRatio = zoom >= 14 ? 0.8 : (zoom >= 12 ? 0.35 : 0.15);
   const bounds = map.getBounds().pad(padRatio);
-  const maxMarkers = zoom < 11 ? 50 : (zoom < 13 ? 90 : 160);
+  const maxMarkers = zoom < 11 ? 25 : (zoom < 13 ? 40 : 60);
 
   const filtered = CCTV_CAMERAS.filter(c => {
     const matchReg = currentRegion === 'ALL' || c.region === currentRegion;
@@ -2619,68 +2764,84 @@ function setupEventListeners() {
     // Urutkan berdasarkan jarak terdekat dari pengguna
     matches.sort((a, b) => a.distKm - b.distKm);
 
-    // LANGSUNG RENDER HASIL LOKAL INSTAN DALAM 0 MS (TIDAK PERLU MENUNGGU JARINGAN!)
-    renderSearchResults(matches.slice(0, 10), q);
+    // LANGSUNG RENDER HASIL LOKAL INSTAN DALAM 0 MS (atau status mencari jika belum ada hasil lokal)
+    if (matches.length > 0) {
+      renderSearchResults(matches.slice(0, 12), q);
+    } else {
+      dropdown.classList.remove('hidden');
+      resultsList.innerHTML = `
+        <div class="p-4 text-center text-slate-400 text-xs">
+          <p class="font-semibold text-slate-300">Mencari "${query.trim()}" di seluruh peta...</p>
+          <p class="text-[11px] text-slate-500 mt-1">Memindai ArcGIS, OpenStreetMap &amp; Photon sesuai lokasi GPS Anda</p>
+        </div>
+      `;
+    }
 
-    // 3. Fallback background fetch ke Photon Komoot untuk alamat jalanan luar (Non-blocking)
+    // 3. Multi-Engine Search Proxy (/api/v1/search) dengan debounce 280ms & abort otomatis
     const userLat = (userLocation && userLocation.lat) ? userLocation.lat : currentOriginCoords[0];
     const userLng = (userLocation && userLocation.lng) ? userLocation.lng : currentOriginCoords[1];
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2000);
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    if (window._lintaraSearchAbort) {
+      try { window._lintaraSearchAbort.abort(); } catch (_) {}
+    }
 
-    fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=${userLat}&lon=${userLng}&limit=6`, { signal: controller.signal })
-      .then(r => r.json())
-      .then(pData => {
-        clearTimeout(timeoutId);
-        if (pData && pData.features && Array.isArray(pData.features)) {
-          let added = false;
-          pData.features.forEach(f => {
-            const props = f.properties || {};
-            const coords = f.geometry && f.geometry.coordinates;
-            if (!coords || coords.length < 2) return;
-            const lat = coords[1];
-            const lng = coords[0];
-            const name = props.name || props.street || props.city || q;
+    searchDebounceTimer = setTimeout(() => {
+      const controller = new AbortController();
+      window._lintaraSearchAbort = controller;
+      const timeoutId = setTimeout(() => controller.abort(), 6500);
 
-            const alreadyExists = matches.some(m => 
-              m.name.toLowerCase() === name.toLowerCase() || 
-              (Math.abs(m.lat - lat) < 0.001 && Math.abs(m.lng - lng) < 0.001)
-            );
+      fetch(
+        `/api/v1/search?q=${encodeURIComponent(query.trim())}&lat=${userLat}&lng=${userLng}&limit=14`,
+        { signal: controller.signal }
+      )
+        .then(r => r.json())
+        .then(sData => {
+          clearTimeout(timeoutId);
+          if (sData && Array.isArray(sData.results)) {
+            sData.results.forEach(item => {
+              const lat = Number(item.lat);
+              const lng = Number(item.lng);
+              if (Number.isNaN(lat) || Number.isNaN(lng)) return;
 
-            if (!alreadyExists) {
-              const est = getEstimatedDistanceAndTime(lat, lng);
-              let icon = '📍';
-              const pType = (props.osm_value || props.osm_key || '').toLowerCase();
-              if (pType.includes('university') || pType.includes('college') || pType.includes('school') || name.toLowerCase().includes('universitas')) icon = '🎓';
-              else if (pType.includes('hospital') || pType.includes('clinic')) icon = '🏥';
-              else if (pType.includes('mall') || pType.includes('supermarket')) icon = '🛍️';
-              else if (pType.includes('fuel')) icon = '⛽';
+              // Deduplikasi berdasarkan jarak koordinat (< ~80m) agar cabang berbeda dengan nama sama tetap tampil!
+              const alreadyExists = matches.some(
+                m => Math.abs(m.lat - lat) < 0.0008 && Math.abs(m.lng - lng) < 0.0008
+              );
+              if (!alreadyExists) {
+                const est = getEstimatedDistanceAndTime(lat, lng);
+                let icon = '📍';
+                const pType = `${item.category || ''} ${item.name || ''}`.toLowerCase();
+                if (pType.includes('university') || pType.includes('college') || pType.includes('school') || pType.includes('universitas') || pType.includes('kampus')) icon = '🎓';
+                else if (pType.includes('hospital') || pType.includes('clinic') || pType.includes('rumah sakit') || pType.includes('rsud')) icon = '🏥';
+                else if (pType.includes('mall') || pType.includes('supermarket') || pType.includes('shop')) icon = '🛍️';
+                else if (pType.includes('coffee') || pType.includes('cafe') || pType.includes('kopi') || pType.includes('tomoro') || pType.includes('restaurant')) icon = '☕';
+                else if (pType.includes('fuel') || pType.includes('spbu')) icon = '⛽';
 
-              const addrParts = [props.street, props.city || props.county, props.state].filter(Boolean);
-              matches.push({
-                name: name,
-                category: props.osm_value || 'Tempat / Alamat',
-                address: addrParts.join(', ') || 'Indonesia',
-                icon: icon,
-                lat: lat,
-                lng: lng,
-                distStr: est.distStr,
-                timeStr: est.timeStr,
-                distKm: est.distKm,
-                source: 'photon'
-              });
-              added = true;
-            }
-          });
-
-          if (added) {
-            matches.sort((a, b) => a.distKm - b.distKm);
-            renderSearchResults(matches.slice(0, 10), q);
+                matches.push({
+                  name: item.name,
+                  category: item.category || 'Lokasi / POI',
+                  address: item.address || 'Indonesia',
+                  icon: icon,
+                  lat: lat,
+                  lng: lng,
+                  distStr: est.distStr,
+                  timeStr: est.timeStr,
+                  distKm: est.distKm,
+                  source: item.source || 'search'
+                });
+              }
+            });
           }
-        }
-      })
-      .catch(() => {});
+          matches.sort((a, b) => a.distKm - b.distKm);
+          renderSearchResults(matches.slice(0, 12), query.trim());
+        })
+        .catch(() => {
+          if (matches.length === 0) {
+            renderSearchResults([], query.trim());
+          }
+        });
+    }, 180);
   }
 
   // Render Daftar Hasil Pencarian
@@ -2997,13 +3158,13 @@ function setupEventListeners() {
         const q = inputOrig.value.trim();
         if (q && q.length > 2 && !q.includes('(-6.')) {
           try {
-            const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=${currentOriginCoords[0]}&lon=${currentOriginCoords[1]}&limit=1`;
-            const res = await fetch(photonUrl);
+            const searchUrl = `/api/v1/search?q=${encodeURIComponent(q)}&lat=${currentOriginCoords[0]}&lng=${currentOriginCoords[1]}&limit=3`;
+            const res = await fetch(searchUrl);
             if (res.ok) {
               const data = await res.json();
-              if (data.features && data.features.length > 0) {
-                const [lng, lat] = data.features[0].geometry.coordinates;
-                setCustomOrigin(lat, lng, data.features[0].properties.name || q);
+              if (data.results && data.results.length > 0) {
+                const top = data.results[0];
+                setCustomOrigin(top.lat, top.lng, top.name || q);
                 return;
               }
             }
@@ -3132,10 +3293,186 @@ function createDensePath(coords, stepResolution = 15) {
   return dense;
 }
 
+let navGpsWatchId = null;
+let lastRerouteAt = 0;
+let lastLockedGps = null;
+
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/**
+ * Proyeksi posisi GPS ke segmen jalan terdekat pada polyline rute aktif.
+ * Mengembalikan koordinat hasil snap, jarak deviasi (meter), sisa jarak jalan (meter), dan arah jalan (bearing).
+ */
+function snapPointToRoute(lat, lng, coords) {
+  if (!coords || coords.length < 2) {
+    return { snapped: [lat, lng], distMeters: Infinity, remainingMeters: 0, bearing: 0, segIdx: 0 };
+  }
+
+  let bestDist = Infinity;
+  let bestPoint = [lat, lng];
+  let bestSegIdx = 0;
+  let bestT = 0;
+
+  for (let i = 0; i < coords.length - 1; i++) {
+    const [aLat, aLng] = coords[i];
+    const [bLat, bLng] = coords[i + 1];
+    const dx = bLat - aLat;
+    const dy = bLng - aLng;
+    const lenSq = dx * dx + dy * dy;
+    let t = 0;
+    if (lenSq > 0) {
+      t = Math.max(0, Math.min(1, ((lat - aLat) * dx + (lng - aLng) * dy) / lenSq));
+    }
+    const pLat = aLat + t * dx;
+    const pLng = aLng + t * dy;
+    const d = haversineMeters(lat, lng, pLat, pLng);
+    if (d < bestDist) {
+      bestDist = d;
+      bestPoint = [pLat, pLng];
+      bestSegIdx = i;
+      bestT = t;
+    }
+  }
+
+  // Hitung sisa jarak menyusuri polyline jalan dari titik snap hingga tujuan
+  let remainingMeters = haversineMeters(
+    bestPoint[0],
+    bestPoint[1],
+    coords[bestSegIdx + 1][0],
+    coords[bestSegIdx + 1][1],
+  );
+  for (let i = bestSegIdx + 1; i < coords.length - 1; i++) {
+    remainingMeters += haversineMeters(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]);
+  }
+
+  const nextPt = coords[Math.min(bestSegIdx + 1, coords.length - 1)];
+  const bearing = calculateBearing(bestPoint[0], bestPoint[1], nextPt[0], nextPt[1]);
+
+  return {
+    snapped: bestPoint,
+    distMeters: bestDist,
+    remainingMeters,
+    bearing,
+    segIdx: bestSegIdx,
+    t: bestT,
+  };
+}
+
+function updateLiveNavHud(lat, lng, speedKmh, snapInfo, route) {
+  const speedEl = document.getElementById('navCurrentSpeed');
+  const etaEl = document.getElementById('navEtaRemaining');
+  const distEl = document.getElementById('navManeuverDist');
+  const roadEl = document.getElementById('navRoadName');
+  const instEl = document.getElementById('navNextInstruction');
+
+  const remKm = Math.max(0.05, snapInfo.remainingMeters / 1000);
+  const effectiveSpeed = speedKmh >= 5 ? speedKmh : 32;
+  const remMin = Math.max(1, Math.round((remKm / effectiveSpeed) * 60));
+
+  if (speedEl) {
+    speedEl.innerHTML = `${Math.round(speedKmh)} <span class="text-[9px] font-normal text-slate-400">km/j</span>`;
+  }
+  if (etaEl) {
+    etaEl.innerText = `${remMin} min • ${remKm.toFixed(1)} km`;
+  }
+
+  // Cari instruksi belokan riil terdekat di depan dari OSRM steps
+  const steps = route.steps || [];
+  let nextStep = null;
+  let minStepDist = Infinity;
+  for (let i = 0; i < steps.length; i++) {
+    const d = haversineMeters(lat, lng, steps[i].lat, steps[i].lng);
+    if (d > 15 && d < minStepDist) {
+      minStepDist = d;
+      nextStep = steps[i];
+    }
+  }
+
+  if (nextStep) {
+    if (distEl) {
+      distEl.innerText =
+        minStepDist >= 1000
+          ? `${(minStepDist / 1000).toFixed(1)} km`
+          : `${Math.max(10, Math.round(minStepDist / 10) * 10)} m`;
+    }
+    if (roadEl) roadEl.innerText = nextStep.road || route.name;
+    if (instEl) instEl.innerText = nextStep.instruction;
+  } else {
+    if (distEl) distEl.innerText = `${remKm.toFixed(1)} km`;
+    if (roadEl) roadEl.innerText = route.roadSummary || route.name;
+    if (instEl) instEl.innerText = 'Ikuti jalan menuju titik tujuan';
+  }
+}
+
+async function handleLiveNavGpsUpdate(pos) {
+  if (!isNavigating) return;
+  const { latitude, longitude, accuracy, speed, heading } = pos.coords;
+
+  // Abaikan lonjakan sinyal GPS tidak akurat (>150m) jika sudah punya posisi terkunci
+  if (lastLockedGps && accuracy && accuracy > 150) {
+    return;
+  }
+  lastLockedGps = { lat: latitude, lng: longitude, accuracy: accuracy || 20 };
+  userLocation = lastLockedGps;
+  currentOriginCoords = [latitude, longitude];
+
+  // Update lingkaran akurasi GPS
+  renderUserGpsMarker(latitude, longitude, accuracy || 20);
+
+  const route = ROUTE_DATA[activeRouteIndex];
+  if (!route || !route.coords || route.coords.length < 2) return;
+
+  const snap = snapPointToRoute(latitude, longitude, route.coords);
+  const displayPos = snap.distMeters <= 40 ? snap.snapped : [latitude, longitude];
+  const speedKmh = typeof speed === 'number' && speed > 0 ? speed * 3.6 : 0;
+  const displayBearing =
+    typeof heading === 'number' && !Number.isNaN(heading) && speedKmh >= 3 ? heading : snap.bearing;
+
+  if (navVehicleMarker) {
+    navVehicleMarker.setLatLng(displayPos);
+    const pinEl = document.getElementById('navVehiclePin');
+    if (pinEl) pinEl.style.transform = `rotate(${displayBearing}deg)`;
+  }
+
+  map.panTo(displayPos, { animate: true, duration: 0.35 });
+  updateLiveNavHud(displayPos[0], displayPos[1], speedKmh, snap, route);
+
+  // Cek tiba di tujuan (<= 35 meter)
+  if (currentDestinationCoords) {
+    const distToDest = haversineMeters(
+      latitude,
+      longitude,
+      currentDestinationCoords[0],
+      currentDestinationCoords[1],
+    );
+    if (distToDest <= 35) {
+      finishNavigation();
+      return;
+    }
+  }
+
+  // Auto-Reroute real-time jika keluar jalur > 60 meter (throttle tiap 7 detik)
+  const now = Date.now();
+  if (snap.distMeters > 60 && now - lastRerouteAt > 7000 && currentDestinationCoords) {
+    lastRerouteAt = now;
+    showNotification('🔄 Menghitung Ulang Rute...', 'Anda keluar jalur, menyesuaikan rute jalan dari posisi GPS Anda.');
+    await recalculateRoutesFromGps();
+  }
+}
+
 function startNavigationSimulation() {
   const selRoute = ROUTE_DATA[activeRouteIndex];
   if (!selRoute || !selRoute.coords || selRoute.coords.length < 2) {
-    showNotification("Navigasi Gagal", "Silakan cari rute terlebih dahulu.", "warning");
+    showNotification('Navigasi Gagal', 'Silakan cari rute terlebih dahulu.', 'warning');
     return;
   }
 
@@ -3149,155 +3486,94 @@ function startNavigationSimulation() {
   const navHud = document.getElementById('navigationHud');
   if (navHud) navHud.classList.remove('hidden');
 
-  // Interpolasi rute agar pergerakan mobil sehalus Google Maps
-  navDensePath = createDensePath(selRoute.coords, 25);
-
-  const startPt = navDensePath[0];
-  const nextPt = navDensePath[1] || startPt;
-  const initialBearing = calculateBearing(startPt[0], startPt[1], nextPt[0], nextPt[1]);
+  const startPt = userLocation ? [userLocation.lat, userLocation.lng] : selRoute.coords[0];
+  const initSnap = snapPointToRoute(startPt[0], startPt[1], selRoute.coords);
+  const placedPt = initSnap.distMeters <= 40 ? initSnap.snapped : startPt;
 
   // Marker Kendaraan / Chevron Navigasi
   if (navVehicleMarker) map.removeLayer(navVehicleMarker);
   const navIcon = L.divIcon({
     className: 'nav-vehicle-container',
     html: `
-      <div id="navVehiclePin" class="nav-car-icon w-10 h-10 flex items-center justify-center" style="transform: rotate(${initialBearing}deg);">
+      <div id="navVehiclePin" class="nav-car-icon w-10 h-10 flex items-center justify-center" style="transform: rotate(${initSnap.bearing}deg);">
         <div class="w-8 h-8 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-500 border-2 border-white shadow-2xl flex items-center justify-center text-white ring-4 ring-blue-500/30">
           <svg class="w-4.5 h-4.5 fill-white" viewBox="0 0 24 24"><path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>
         </div>
       </div>
     `,
     iconSize: [40, 40],
-    iconAnchor: [20, 20]
+    iconAnchor: [20, 20],
   });
 
-  navVehicleMarker = L.marker(startPt, { icon: navIcon, zIndexOffset: 2000 }).addTo(map);
+  navVehicleMarker = L.marker(placedPt, { icon: navIcon, zIndexOffset: 2000 }).addTo(map);
+  map.flyTo(placedPt, 17, { duration: 1.0 });
+  updateLiveNavHud(placedPt[0], placedPt[1], 0, initSnap, selRoute);
 
-  map.flyTo(startPt, 16, { duration: 1.0 });
-
-  showNotification("Navigasi Dimulai", "Mengikuti rute aktif. AI memantau CCTV & kemacetan di depan.");
-
-  // Jalankan perulangan navigasi
-  navigationTimer = setInterval(updateNavigationStep, 180);
-}
-
-function updateNavigationStep() {
-  if (!isNavigating || navCurrentPathIndex >= navDensePath.length - 1) {
-    if (navCurrentPathIndex >= navDensePath.length - 1) {
-      finishNavigation();
+  // Gunakan GPS real-time perangkat (watchPosition) agar akurat mengikuti perjalanan nyata
+  if (navigator.geolocation) {
+    if (navGpsWatchId !== null) {
+      navigator.geolocation.clearWatch(navGpsWatchId);
     }
-    return;
-  }
-
-  navCurrentPathIndex++;
-  const curr = navDensePath[navCurrentPathIndex];
-  const next = navDensePath[Math.min(navCurrentPathIndex + 1, navDensePath.length - 1)];
-
-  // Update posisi kendaraan
-  if (navVehicleMarker) {
-    navVehicleMarker.setLatLng(curr);
-    const bearing = calculateBearing(curr[0], curr[1], next[0], next[1]);
-    const pinEl = document.getElementById('navVehiclePin');
-    if (pinEl) pinEl.style.transform = `rotate(${bearing}deg)`;
-  }
-
-  // Kamera peta mengikuti mobil
-  map.panTo(curr, { animate: true, duration: 0.18 });
-
-  // Hitung sisa jarak & ETA
-  const progressRatio = navCurrentPathIndex / navDensePath.length;
-  const totalKm = parseFloat(ROUTE_DATA[activeRouteIndex].distance) || 12;
-  const remainingKm = Math.max(0.1, (totalKm * (1 - progressRatio))).toFixed(1);
-  const remainingMin = Math.max(1, Math.round(remainingKm / 42 * 60));
-
-  // Update HUD
-  const speedEl = document.getElementById('navCurrentSpeed');
-  const etaEl = document.getElementById('navEtaRemaining');
-  const distEl = document.getElementById('navManeuverDist');
-  const roadEl = document.getElementById('navRoadName');
-  const instEl = document.getElementById('navNextInstruction');
-
-  let currentSpeed = isDetourActive ? 42 : (progressRatio > 0.28 && progressRatio < 0.45 && !isDetourActive ? 9 : 48);
-  if (speedEl) speedEl.innerHTML = `${currentSpeed} <span class="text-[9px] font-normal text-slate-400">km/j</span>`;
-  if (etaEl) etaEl.innerText = `${remainingMin} min • ${remainingKm} km`;
-  if (distEl) distEl.innerText = `${Math.min(2.5, Math.max(0.2, (remainingKm * 0.3))).toFixed(1)} km`;
-
-  if (isDetourActive) {
-    if (roadEl) roadEl.innerText = "⚡ Jalan Tikus Alternatif (Pemukiman Kranji)";
-    if (instEl) instEl.innerText = "Jalur alternatif lancar, hemat 9 menit";
-  } else if (progressRatio > 0.28 && progressRatio < 0.45) {
-    if (roadEl) roadEl.innerText = "⚠️ Kemacetan: Tol Becakayu Padat Merayap";
-    if (instEl) instEl.innerText = "Antrean panjang kendaraan terdeteksi CCTV";
+    showNotification(
+      'Navigasi GPS Aktif',
+      'Mengikuti posisi GPS Anda secara real-time di sepanjang jalan (auto-reroute aktif).',
+    );
+    navGpsWatchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        void handleLiveNavGpsUpdate(pos);
+      },
+      (err) => {
+        console.warn('Nav GPS watch error:', err);
+        showNotification(
+          'Sinyal GPS Lemah',
+          'Pastikan izin lokasi & GPS aktif agar posisi di peta bergerak akurat.',
+          'warning',
+        );
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 1000,
+      },
+    );
   } else {
-    if (roadEl) roadEl.innerText = ROUTE_DATA[activeRouteIndex].name;
-    if (instEl) instEl.innerText = "Lurus terus mengikuti rute navigasi";
-  }
-
-  // TRIGGER SIMULASI MACET & REKOMENDASI JALAN TIKUS (Pada ~32% rute jika belum detour)
-  if (progressRatio >= 0.32 && progressRatio <= 0.42 && !isDetourActive) {
-    triggerDetourAlert();
+    showNotification('GPS Tidak Didukung', 'Browser tidak mendukung sensor GPS real-time.', 'warning');
   }
 }
 
-function triggerDetourAlert() {
-  const alertBanner = document.getElementById('detourAlertBanner');
-  if (!alertBanner || !alertBanner.classList.contains('hidden')) return;
-
-  playNavAlertSound();
-  alertBanner.classList.remove('hidden');
-
-  detourCountdownSec = 5;
-  const countEl = document.getElementById('detourCountdown');
-  if (countEl) countEl.innerText = `${detourCountdownSec}s`;
-
-  if (detourCountdownTimer) clearInterval(detourCountdownTimer);
-  detourCountdownTimer = setInterval(() => {
-    detourCountdownSec--;
-    if (countEl) countEl.innerText = `${detourCountdownSec}s`;
-    if (detourCountdownSec <= 0) {
-      clearInterval(detourCountdownTimer);
-      acceptDetourRoute(); // Otomatis alihkan ke jalan tikus seperti Google Maps
-    }
-  }, 1000);
-}
-
-function acceptDetourRoute() {
+async function acceptDetourRoute() {
   if (detourCountdownTimer) clearInterval(detourCountdownTimer);
   const alertBanner = document.getElementById('detourAlertBanner');
   if (alertBanner) alertBanner.classList.add('hidden');
 
   isDetourActive = true;
-
-  // Buat lintasan "Jalan Tikus" pemukiman yang memotong kemacetan
-  const currPos = navDensePath[navCurrentPathIndex] || currentOriginCoords;
+  const currPos = userLocation ? [userLocation.lat, userLocation.lng] : currentOriginCoords;
   const destPos = currentDestinationCoords;
+  if (!destPos) return;
 
-  // Jalur tikus alternatif (membelok sedikit ke utara/selatan menghindari titik merah)
-  const detourWaypoints = [
-    currPos,
-    [currPos[0] + 0.008, currPos[1] + 0.012], // Masuk gang / arteri sekunder
-    [currPos[0] + 0.014, currPos[1] + 0.028], // By-pass pemukiman lancar
-    [destPos[0] + 0.005, destPos[1] - 0.015], // Keluar ke jalan lingkar
-    destPos
-  ];
-
-  // Buat rute baru yang padat
-  navDensePath = createDensePath(detourWaypoints, 28);
-  navCurrentPathIndex = 0;
-
-  // Gambar ulang garis rute aktif di peta menjadi hijau terang (Jalan Tikus)
-  ROUTE_DATA[activeRouteIndex].coords = detourWaypoints;
-  ROUTE_DATA[activeRouteIndex].isDetour = true;
-  renderRoutes();
-
-  showNotification("🔀 Dialihkan ke Jalan Tikus!", "Berhasil menghindari titik macet. Memotong waktu tempuh 9 menit!");
+  // Gunakan rute jalan riil alternatif dari OSRM (TIDAK pernah menggambar garis lurus buatan!)
+  const altResp = await fetchRoadRoutesFromApi(currPos, destPos);
+  const altRoutes = altResp?.routes || [];
+  if (altRoutes.length > 0) {
+    const picked = altRoutes.length > 1 ? altRoutes[1] : altRoutes[0];
+    ROUTE_DATA[activeRouteIndex].coords = picked.coords;
+    ROUTE_DATA[activeRouteIndex].steps = picked.steps || [];
+    ROUTE_DATA[activeRouteIndex].distance = `${picked.distance_km.toFixed(1)} km`;
+    ROUTE_DATA[activeRouteIndex].time = `${picked.duration_min} min`;
+    ROUTE_DATA[activeRouteIndex].isDetour = true;
+    renderRoutes();
+    showNotification(
+      '🔀 Dialihkan ke Rute Alternatif!',
+      `Mengikuti jalan alternatif riil (${picked.distance_km.toFixed(1)} km · ${picked.duration_min} mnt).`,
+    );
+  }
 }
 
 function dismissDetour() {
   if (detourCountdownTimer) clearInterval(detourCountdownTimer);
   const alertBanner = document.getElementById('detourAlertBanner');
   if (alertBanner) alertBanner.classList.add('hidden');
-  showNotification("Tetap di Rute", "Anda memilih bertahan di jalur utama yang padat.");
+  showNotification('Tetap di Rute', 'Anda memilih bertahan di jalur utama.');
 }
 
 function stopNavigationSimulation() {
@@ -3305,6 +3581,10 @@ function stopNavigationSimulation() {
   if (navigationTimer) {
     clearInterval(navigationTimer);
     navigationTimer = null;
+  }
+  if (navGpsWatchId !== null && navigator.geolocation) {
+    navigator.geolocation.clearWatch(navGpsWatchId);
+    navGpsWatchId = null;
   }
   if (detourCountdownTimer) {
     clearInterval(detourCountdownTimer);
@@ -3324,7 +3604,7 @@ function stopNavigationSimulation() {
   if (routePanel) routePanel.classList.remove('hidden');
 
   renderRoutes();
-  showNotification("Navigasi Berhenti", "Mode simulasi navigasi telah dihentikan.");
+  showNotification('Navigasi Berhenti', 'Navigasi GPS real-time telah dihentikan.');
 }
 
 function finishNavigation() {

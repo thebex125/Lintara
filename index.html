@@ -796,33 +796,58 @@
   <!-- ========================================================================= -->
   <!-- 8. ROUTE ALTERNATIVES DRAWER / PANEL (MUNCUL KETIKA CARI RUTE) -->
   <!-- ========================================================================= -->
-  <div id="routePanel" class="fixed top-20 left-4 z-20 hidden w-88 max-w-[92vw] bg-surface-850/95 border border-surface-700/80 rounded-2xl p-3.5 shadow-2xl backdrop-blur-xl">
+  <div id="routePanel" class="fixed top-[156px] left-3 z-20 hidden w-96 max-w-[calc(100vw-24px)] max-h-[calc(100vh-172px)] overflow-y-auto bg-surface-850/95 border border-surface-700/80 rounded-2xl p-3.5 shadow-2xl backdrop-blur-xl">
     <div class="flex items-center justify-between mb-2.5 pb-2 border-b border-surface-700/50">
       <div class="flex items-center space-x-2 text-slate-100 font-bold text-xs">
         <i data-lucide="route" class="w-4 h-4 text-indigo-400"></i>
-        <span>Pilihan Rute Alternatif</span>
+        <span>Pilihan Rute &amp; Kendaraan</span>
       </div>
       <div class="flex items-center space-x-1.5">
-        <span class="text-[9px] bg-slate-800 text-slate-400 px-2 py-0.5 rounded-full border border-surface-700">3 Opsi</span>
+        <span id="routeOptionCountBadge" class="text-[9px] bg-slate-800 text-slate-400 px-2 py-0.5 rounded-full border border-surface-700">1 Opsi</span>
         <button id="btnCloseRoutePanel" class="p-1 rounded-lg hover:bg-surface-700 text-slate-400 hover:text-white transition">
           <i data-lucide="x" class="w-3.5 h-3.5"></i>
         </button>
       </div>
     </div>
 
-    <!-- Route 1 (Primary / Recommended) -->
+    <!-- Pemilih Moda Transportasi: Mobil, Motor, KRL, Jalan Kaki -->
+    <div id="transportModeBar" class="grid grid-cols-4 gap-1.5 mb-2.5">
+      <button type="button" data-mode="car" onclick="setTransportMode('car')" class="transport-mode-btn py-1.5 px-1 rounded-xl border border-blue-500/70 bg-blue-600/20 text-white text-[11px] font-bold flex flex-col items-center gap-0.5 transition">
+        <span>🚗</span><span>Mobil</span>
+      </button>
+      <button type="button" data-mode="motorcycle" onclick="setTransportMode('motorcycle')" class="transport-mode-btn py-1.5 px-1 rounded-xl border border-surface-700 bg-surface-800/70 text-slate-300 hover:text-white text-[11px] font-semibold flex flex-col items-center gap-0.5 transition">
+        <span>🏍️</span><span>Motor</span>
+      </button>
+      <button type="button" data-mode="krl" onclick="setTransportMode('krl')" class="transport-mode-btn py-1.5 px-1 rounded-xl border border-surface-700 bg-surface-800/70 text-slate-300 hover:text-white text-[11px] font-semibold flex flex-col items-center gap-0.5 transition">
+        <span>🚆</span><span>KRL</span>
+      </button>
+      <button type="button" data-mode="walking" onclick="setTransportMode('walking')" class="transport-mode-btn py-1.5 px-1 rounded-xl border border-surface-700 bg-surface-800/70 text-slate-300 hover:text-white text-[11px] font-semibold flex flex-col items-center gap-0.5 transition">
+        <span>🚶</span><span>Jalan</span>
+      </button>
+    </div>
+
+    <!-- Opsi Lewat Tol (Hanya muncul untuk Mobil & jarak >= 6 km) -->
+    <div id="tollToggleBar" class="hidden mb-2.5 flex items-center justify-between rounded-xl border border-surface-700/80 bg-surface-800/70 px-3 py-2 text-[11px]">
+      <span class="text-slate-300 font-semibold">🛣️ Lewat Jalan Tol (khusus Mobil)</span>
+      <label class="inline-flex items-center cursor-pointer gap-1.5">
+        <input id="toggleAllowToll" type="checkbox" onchange="toggleAllowToll(this.checked)" class="w-3.5 h-3.5 accent-blue-500 cursor-pointer" />
+        <span id="tollToggleLabel" class="text-[10px] font-bold text-slate-400">OFF</span>
+      </label>
+    </div>
+
+    <!-- Route 1 (Primary / Fastest) -->
     <div id="routeCard0" onclick="selectRoute(0)" class="route-card cursor-pointer p-2.5 rounded-xl border border-indigo-500/60 bg-indigo-950/40 hover:bg-indigo-900/40 transition mb-2">
-      <div class="flex items-center justify-between">
-        <div class="flex items-center space-x-2">
-          <div class="radio-indicator w-3.5 h-3.5 rounded-full border-2 border-indigo-400 flex items-center justify-center">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center space-x-2 min-w-0">
+          <div class="radio-indicator w-3.5 h-3.5 shrink-0 rounded-full border-2 border-indigo-400 flex items-center justify-center">
             <div class="w-1.5 h-1.5 rounded-full bg-indigo-400"></div>
           </div>
-          <span class="font-bold text-xs text-white">Rute Utama (Tol Becakayu)</span>
+          <span id="route0Name" class="font-bold text-xs text-white truncate">Rute Tercepat</span>
         </div>
-        <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">CCTV Penuh</span>
+        <span id="route0Badge" class="shrink-0 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Jalan Biasa</span>
       </div>
       <div class="mt-1.5 flex items-center justify-between text-xs pl-5.5">
-        <span id="route0TimeDist" class="font-bold text-slate-200">28 min • 12.5 km</span>
+        <span id="route0TimeDist" class="font-bold text-slate-200">-</span>
         <span class="flex items-center space-x-1 text-emerald-400 text-[11px] font-semibold">
           <span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
           <span id="route0StatusText">Lancar</span>
@@ -831,50 +856,50 @@
     </div>
 
     <!-- Route 2 (Alternative 1) -->
-    <div id="routeCard1" onclick="selectRoute(1)" class="route-card cursor-pointer p-2.5 rounded-xl border border-surface-700/70 bg-surface-800/60 hover:bg-surface-750 transition mb-2">
-      <div class="flex items-center justify-between">
-        <div class="flex items-center space-x-2">
-          <div class="radio-indicator w-3.5 h-3.5 rounded-full border border-slate-500 flex items-center justify-center">
+    <div id="routeCard1" onclick="selectRoute(1)" class="route-card hidden cursor-pointer p-2.5 rounded-xl border border-surface-700/70 bg-surface-800/60 hover:bg-surface-750 transition mb-2">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center space-x-2 min-w-0">
+          <div class="radio-indicator w-3.5 h-3.5 shrink-0 rounded-full border border-slate-500 flex items-center justify-center">
             <div class="w-1.5 h-1.5 rounded-full bg-transparent"></div>
           </div>
-          <span class="font-bold text-xs text-slate-300">Rute Alternatif 1 (Kalimalang)</span>
+          <span id="route1Name" class="font-bold text-xs text-slate-300 truncate">Alternatif 1</span>
         </div>
-        <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30">CCTV Sebagian</span>
+        <span id="route1Badge" class="shrink-0 text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30">Alternatif</span>
       </div>
       <div class="mt-1.5 flex items-center justify-between text-xs pl-5.5">
-        <span id="route1TimeDist" class="font-semibold text-slate-400">32 min • 14.1 km</span>
+        <span id="route1TimeDist" class="font-semibold text-slate-400">-</span>
         <span class="flex items-center space-x-1 text-amber-400 text-[11px] font-medium">
           <span class="w-2 h-2 rounded-full bg-amber-500 inline-block"></span>
-          <span>Ramai</span>
+          <span>Alternatif</span>
         </span>
       </div>
     </div>
 
     <!-- Route 3 (Alternative 2) -->
-    <div id="routeCard2" onclick="selectRoute(2)" class="route-card cursor-pointer p-2.5 rounded-xl border border-surface-700/70 bg-surface-800/60 hover:bg-surface-750 transition mb-2">
-      <div class="flex items-center justify-between">
-        <div class="flex items-center space-x-2">
-          <div class="radio-indicator w-3.5 h-3.5 rounded-full border border-slate-500 flex items-center justify-center">
+    <div id="routeCard2" onclick="selectRoute(2)" class="route-card hidden cursor-pointer p-2.5 rounded-xl border border-surface-700/70 bg-surface-800/60 hover:bg-surface-750 transition mb-2">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center space-x-2 min-w-0">
+          <div class="radio-indicator w-3.5 h-3.5 shrink-0 rounded-full border border-slate-500 flex items-center justify-center">
             <div class="w-1.5 h-1.5 rounded-full bg-transparent"></div>
           </div>
-          <span class="font-bold text-xs text-slate-300">Rute Arteri (Ngurah Rai / Kranji)</span>
+          <span id="route2Name" class="font-bold text-xs text-slate-300 truncate">Alternatif 2</span>
         </div>
-        <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-700 text-slate-300 border border-slate-600">Jalur Arteri</span>
+        <span id="route2Badge" class="shrink-0 text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-700 text-slate-300 border border-slate-600">Alternatif</span>
       </div>
       <div class="mt-1.5 flex items-center justify-between text-xs pl-5.5">
-        <span id="route2TimeDist" class="font-semibold text-slate-400">35 min • 15.3 km</span>
+        <span id="route2TimeDist" class="font-semibold text-slate-400">-</span>
         <span class="flex items-center space-x-1 text-slate-300 text-[11px] font-medium">
           <span class="w-2 h-2 rounded-full bg-slate-400 inline-block"></span>
-          <span>Estimasi AI</span>
+          <span>Alternatif</span>
         </span>
       </div>
     </div>
 
     <!-- Active Route Detail Summary -->
     <div class="pt-2 border-t border-surface-700/60 text-xs space-y-1">
-      <div class="flex items-center justify-between pb-1 border-b border-surface-700/40">
-        <span class="text-slate-400">Rute Terpilih:</span>
-        <span id="badgeActiveRouteName" class="text-indigo-300 font-bold">Rute Utama (Tol Becakayu)</span>
+      <div class="flex items-center justify-between gap-2 pb-1 border-b border-surface-700/40">
+        <span class="text-slate-400 shrink-0">Rute Terpilih:</span>
+        <span id="badgeActiveRouteName" class="text-indigo-300 font-bold truncate">Rute Tercepat</span>
       </div>
       <div class="flex items-center justify-between">
         <span class="text-slate-400">Estimasi Waktu:</span>
@@ -1024,6 +1049,6 @@
   </div>
 
   <!-- APPLICATION LOGIC WITH CACHE BUSTING -->
-  <script src="app.js?v=20261126_search_no_slop_v13"></script>
+  <script src="app.js?v=20261214_perf_v19"></script>
 </body>
 </html>
